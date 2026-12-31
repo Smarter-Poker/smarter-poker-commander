@@ -17,24 +17,38 @@
 
 import {
   PROSPECT_CONTEXT_SESSION_KEY,
+  GM_TOUR_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  REGISTER_OUTREACH_TOKEN_RE,
   JAQK_PROSPECT_EMAIL_RE,
+  JAQK_GM_TOUR_STEPS,
   normalizeProspectContactEmail,
   extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
+  readTabGmTourProgress,
+  markTabGmTourStepVisited,
+  buildSelfServeTrialRegisterHref,
+  resolveRegisterProspectPrefill,
 } from './clubJaqkDemoProspect';
 
 export {
   PROSPECT_CONTEXT_SESSION_KEY,
+  GM_TOUR_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  REGISTER_OUTREACH_TOKEN_RE,
   JAQK_PROSPECT_EMAIL_RE,
+  JAQK_GM_TOUR_STEPS,
   normalizeProspectContactEmail,
   extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
+  readTabGmTourProgress,
+  markTabGmTourStepVisited,
+  buildSelfServeTrialRegisterHref,
+  resolveRegisterProspectPrefill,
 };
 
 export const JAQK_VENUE_ID = 1996;
@@ -274,6 +288,100 @@ export async function requestJaqkCustomRoomMirror({
       status: 502,
       error: 'Could Not Reach Custom Mirror Provisioning Service. Please Try Again.',
     };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function stripInlineContactPii(rawText, maxLen = 140) {
+  if (typeof rawText !== 'string') return null;
+  const scrubbed = rawText
+    .replace(/[^\s@<>]+@[^\s@<>]+\.[a-z0-9-]{2,}/gi, '')
+    .replace(/(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g, '')
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return scrubbed ? scrubbed.slice(0, maxLen) : null;
+}
+
+/**
+ * Closed-loop conversion bridge notifying World Hub's canonical
+ * `POST /api/growth/capture` (`action: 'record_commander_trial_provisioned'`)
+ * endpoint after a self-serve Club Commander trial is provisioned so
+ * `growth_auto_outreach_queue` flips to `converted` automatically without ever
+ * crossing database boundaries or leaking raw email/phone PII.
+ */
+export async function notifyWorldHubCommanderTrialProvisioned({
+  outreachToken,
+  venueId,
+  organizationName,
+  tier,
+  hubOrigin = process.env.WORLD_HUB_ORIGIN || process.env.NEXT_PUBLIC_WORLD_HUB_ORIGIN || DEFAULT_WORLD_HUB_ORIGIN,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 3500,
+} = {}) {
+  const cleanToken = typeof outreachToken === 'string' ? outreachToken.trim() : '';
+  if (!JAQK_OUTREACH_TOKEN_RE.test(cleanToken) || typeof fetchImpl !== 'function') {
+    return { ok: false };
+  }
+
+  const parsedVenueId = Number(venueId);
+  const cleanVenueId =
+    Number.isInteger(parsedVenueId) && parsedVenueId > 0
+      ? parsedVenueId
+      : typeof venueId === 'string' && venueId.trim()
+        ? stripInlineContactPii(venueId, 64)
+        : null;
+  const cleanOrg = stripInlineContactPii(organizationName, 140);
+  const rawTier = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
+  const cleanTier = ['home_game', 'charity', 'club'].includes(rawTier) ? rawTier : null;
+
+  const cleanOrigin = String(hubOrigin || DEFAULT_WORLD_HUB_ORIGIN).replace(/\/+$/, '');
+  const endpoint = `${cleanOrigin}/api/growth/capture`;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer =
+    controller && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'record_commander_trial_provisioned',
+        outreachToken: cleanToken,
+        venueId: cleanVenueId,
+        organizationName: cleanOrg,
+        tier: cleanTier,
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!response || !response.ok) {
+      return { ok: false };
+    }
+
+    const payload = await response.json().catch(() => null);
+    if (!payload || payload.ok !== true) {
+      return { ok: false };
+    }
+
+    // Strictly return PII-scrubbed confirmation fields only
+    return {
+      ok: true,
+      converted: payload.converted !== false,
+      venueId: cleanVenueId,
+      organizationName: cleanOrg,
+      tier: cleanTier,
+    };
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] trial conversion attribution warning:', err?.message || err);
+    return { ok: false };
   } finally {
     if (timer) clearTimeout(timer);
   }

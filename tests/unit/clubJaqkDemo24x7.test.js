@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harness, call, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { signStaffSession, clearCommanderStaffCacheForTests } from '../../src/lib/commander/auth';
+import { signPhoneProof } from '../../src/lib/commander/phoneProof';
 import { mintProbeTicket } from '../../src/lib/probe/ticket.js';
 import {
   JAQK_VENUE_ID,
@@ -35,7 +36,9 @@ import {
   JAQK_DEMO_DISPLAY_NAME,
   DEMO_TWO_FACTOR_DECLINED_KEY,
   PROSPECT_CONTEXT_SESSION_KEY,
+  GM_TOUR_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
+  JAQK_GM_TOUR_STEPS,
   isClubJaqkDemoEmail,
   isClubJaqkDemoStaff,
   isClubJaqkDemoPhone,
@@ -46,12 +49,18 @@ import {
   mergeExploredDemoSurfaces,
   recordJaqkOutreachDemoEngagement,
   requestJaqkCustomRoomMirror,
+  notifyWorldHubCommanderTrialProvisioned,
   purgeSyntheticClubJaqkRecords,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../src/lib/commander/clubJaqkDemo24x7';
 import {
   extractProspectContextFromQuery as extractProspectFromClientModule,
+  JAQK_GM_TOUR_STEPS as gmTourStepsFromClientModule,
+  readTabGmTourProgress,
+  markTabGmTourStepVisited,
+  buildSelfServeTrialRegisterHref,
+  resolveRegisterProspectPrefill,
 } from '../../src/lib/commander/clubJaqkDemoProspect';
 import {
   extractProspectContextFromQuery as extractProspectFromSandboxBar,
@@ -1291,5 +1300,393 @@ describe('7. Phase 14 1-Click Custom Room Mirror & Pre-Filled Venue/Series Demo 
     expect(demoSrc.indexOf('saveTabProspectContext(')).toBeLessThan(
       demoSrc.indexOf("fetch('/api/commander/demo/jaqk-launch'"),
     );
+  });
+});
+
+describe('8. Phase 15 60-Second GM Tour, Self-Serve 14-Day Trial Fast-Track & Closed-Loop Conversion Attribution', () => {
+  it('tracks 4-step 60-Second GM Tour progress per tab in sessionStorage (jaqk_gm_tour_v1) and builds pre-filled /commander/register trial URLs', () => {
+    expect(GM_TOUR_SESSION_KEY).toBe('jaqk_gm_tour_v1');
+    expect(JAQK_GM_TOUR_STEPS).toBe(gmTourStepsFromClientModule);
+    expect(JAQK_GM_TOUR_STEPS).toEqual([
+      { key: 'waitlist', label: 'Waitlist Desk', path: '/commander/waitlist/desk' },
+      { key: 'tournaments', label: 'Tournaments', path: '/commander/tournaments' },
+      { key: 'displays', label: 'Lobby TV', path: '/commander/displays' },
+      { key: 'trial', label: 'Start Free Trial', isCta: true },
+    ]);
+
+    const sharedLocal = new Map();
+    const tabASession = new Map();
+    const tabBSession = new Map();
+    const makeStore = (map) => ({
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    });
+
+    vi.stubGlobal('window', {
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabASession),
+    });
+
+    expect(readTabGmTourProgress()).toEqual({
+      visited: [],
+      completedCount: 0,
+      totalSteps: 3,
+      allExplored: false,
+    });
+
+    // Non-tour surface (Cash Floor) does not increment GM Tour progress
+    expect(markTabGmTourStepVisited('/commander/tables').completedCount).toBe(0);
+
+    // Step 1: Waitlist Desk
+    const afterWaitlist = markTabGmTourStepVisited('/commander/waitlist/desk');
+    expect(afterWaitlist).toEqual({
+      visited: ['waitlist'],
+      completedCount: 1,
+      totalSteps: 3,
+      allExplored: false,
+    });
+    // Repeat visit is idempotent
+    expect(markTabGmTourStepVisited('/commander/waitlist').completedCount).toBe(1);
+
+    // Step 2: Tournaments
+    const afterTourneys = markTabGmTourStepVisited('/commander/tournaments');
+    expect(afterTourneys).toEqual({
+      visited: ['waitlist', 'tournaments'],
+      completedCount: 2,
+      totalSteps: 3,
+      allExplored: false,
+    });
+
+    // Step 3: Lobby TV / Displays (matches both /commander/displays and /commander/displays/waitlist)
+    const afterDisplays = markTabGmTourStepVisited('/commander/displays/waitlist');
+    expect(afterDisplays).toEqual({
+      visited: ['waitlist', 'tournaments', 'displays'],
+      completedCount: 3,
+      totalSteps: 3,
+      allExplored: true,
+    });
+    expect(sharedLocal.size).toBe(0);
+    expect(tabASession.has('jaqk_gm_tour_v1')).toBe(true);
+
+    // Separate tab B starts fresh at 0/3 with zero cross-visitor bleed
+    vi.stubGlobal('window', {
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabBSession),
+    });
+    expect(readTabGmTourProgress().completedCount).toBe(0);
+
+    // buildSelfServeTrialRegisterHref pre-fills tier=club + venue_id, org, city, state, tables, outreach
+    expect(buildSelfServeTrialRegisterHref(null)).toBe('/commander/register?tier=club');
+    // Never pre-fills Club JAQK sample venue_id 1996
+    expect(buildSelfServeTrialRegisterHref({ venueId: 1996 })).toBe('/commander/register?tier=club');
+
+    const token = 'ao_0123456789abcdef0123456789ab';
+    const fullHref = buildSelfServeTrialRegisterHref({
+      venueId: 2104,
+      organizationName: 'Lone Star Card House',
+      city: 'Houston',
+      state: 'tx',
+      pokerTables: 18,
+      outreachToken: token,
+    });
+    const parsedUrl = new URL(fullHref, 'https://commander.smarter.poker');
+    expect(parsedUrl.pathname).toBe('/commander/register');
+    expect(parsedUrl.searchParams.get('tier')).toBe('club');
+    expect(parsedUrl.searchParams.get('venue_id')).toBe('2104');
+    expect(parsedUrl.searchParams.get('org')).toBe('Lone Star Card House');
+    expect(parsedUrl.searchParams.get('city')).toBe('Houston');
+    expect(parsedUrl.searchParams.get('state')).toBe('TX');
+    expect(parsedUrl.searchParams.get('tables')).toBe('18');
+    expect(parsedUrl.searchParams.get('outreach')).toBe(token);
+
+    // Sandbox bar renders GM Tour pill/popover + direct Start Free Trial CTA
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).toContain('data-testid="jaqk-gm-guided-tour"');
+    expect(barSrc).toContain('data-testid="jaqk-launch-self-serve-trial-link"');
+    expect(barSrc).toContain('buildSelfServeTrialRegisterHref(prospectCtx)');
+    expect(barSrc).toContain('markTabGmTourStepVisited(router.pathname)');
+    expect(barSrc).not.toMatch(/role\s*=\s*["']dialog["']/i);
+  });
+
+  it('hydrates /commander/register query params (?org, ?city, ?state, ?tables, ?website, ?outreach) with sessionStorage fallback while preserving invited & DB venue precedence', () => {
+    const token = 'ao_abcdef0123456789abcdef012345';
+
+    // 1. Direct cold-outreach query string hydration
+    const direct = resolveRegisterProspectPrefill({
+      org: 'Windy City Charity Poker',
+      city: 'Chicago',
+      state: 'il',
+      tables: '14',
+      website: 'https://windycitycharity.org',
+      outreach: token,
+    });
+    expect(direct).toEqual({
+      name: 'Windy City Charity Poker',
+      city: 'Chicago',
+      state: 'IL',
+      tables: '14',
+      website: 'https://windycitycharity.org',
+      outreachToken: token,
+      hasClubPrefill: true,
+    });
+
+    // 2. Rejects out-of-range tables (>300 or <1), invalid state codes, XSS website schemes, and malformed outreach tokens
+    const invalid = resolveRegisterProspectPrefill({
+      org: 'Bar Poker Tour',
+      state: 'ZZ',
+      tables: '450',
+      website: 'javascript:alert(1)',
+      outreach: 'ao_short123',
+    });
+    expect(invalid).toEqual({
+      name: 'Bar Poker Tour',
+      city: '',
+      state: '',
+      tables: '',
+      website: '',
+      outreachToken: null,
+      hasClubPrefill: true,
+    });
+
+    // 3. Falls back to readTabProspectContext() when navigating from an active Club JAQK demo tab
+    const tabFallback = resolveRegisterProspectPrefill(
+      { tier: 'club' },
+      {
+        outreachToken: token,
+        organizationName: 'Austin Social Card Club',
+        city: 'Austin',
+        state: 'TX',
+        pokerTables: 24,
+      },
+    );
+    expect(tabFallback).toEqual({
+      name: 'Austin Social Card Club',
+      city: 'Austin',
+      state: 'TX',
+      tables: '24',
+      website: '',
+      outreachToken: token,
+      hasClubPrefill: true,
+    });
+
+    // 4. Does not bleed a prior tab's room details onto a different ?outreach= link
+    const otherToken = 'ao_fedcba9876543210fedcba987654';
+    const switchedProspect = resolveRegisterProspectPrefill(
+      { outreach: otherToken, org: 'New Tampa Card Room' },
+      {
+        outreachToken: token,
+        organizationName: 'Austin Social Card Club',
+        city: 'Austin',
+        state: 'TX',
+        pokerTables: 24,
+      },
+    );
+    expect(switchedProspect).toEqual({
+      name: 'New Tampa Card Room',
+      city: '',
+      state: '',
+      tables: '',
+      website: '',
+      outreachToken: otherToken,
+      hasClubPrefill: true,
+    });
+
+    // 5. Static contracts in pages/commander/register.js
+    const registerSrc = read('pages/commander/register.js');
+    expect(registerSrc).toContain('resolveRegisterProspectPrefill');
+    expect(registerSrc).toContain('readTabProspectContext');
+    expect(registerSrc).toContain('resolvedOutreachToken ? { outreachToken: resolvedOutreachToken } : {}');
+    expect(registerSrc).toContain('pickDbField');
+    expect(registerSrc).not.toContain('clubJaqkDemo24x7');
+    expect(read('src/lib/commander/clubJaqkDemoProspect.js')).not.toMatch(/\bnode:/);
+  });
+
+  it('closes the conversion loop in notifyWorldHubCommanderTrialProvisioned and POST /api/create-subscription with PII scrubbing & fault isolation', async () => {
+    const token = 'ao_0123456789abcdef0123456789ab';
+
+    // 1. Rejects invalid outreach token with zero network calls
+    const neverFetch = vi.fn();
+    expect(
+      await notifyWorldHubCommanderTrialProvisioned({
+        outreachToken: 'not-valid',
+        venueId: 3001,
+        organizationName: 'Test Club',
+        tier: 'club',
+        fetchImpl: neverFetch,
+      }),
+    ).toEqual({ ok: false });
+    expect(neverFetch).not.toHaveBeenCalled();
+
+    // 2. Strips inline email/phone PII on outbound request and upstream PII on response
+    const captured = [];
+    const bridgeRes = await notifyWorldHubCommanderTrialProvisioned({
+      outreachToken: token,
+      venueId: 3105,
+      organizationName: 'Emerald City Poker gm@emeraldcity.com (206) 555-0188',
+      tier: 'club',
+      hubOrigin: 'https://smarter.poker/',
+      fetchImpl: async (url, init) => {
+        captured.push({ url, method: init.method, body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            converted: true,
+            prospectEmail: 'secret.owner@emeraldcity.com',
+            prospectPhone: '+12065550188',
+          }),
+        };
+      },
+    });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toEqual({
+      url: 'https://smarter.poker/api/growth/capture',
+      method: 'POST',
+      body: {
+        action: 'record_commander_trial_provisioned',
+        outreachToken: token,
+        venueId: 3105,
+        organizationName: 'Emerald City Poker',
+        tier: 'club',
+      },
+    });
+    expect(bridgeRes).toEqual({
+      ok: true,
+      converted: true,
+      venueId: 3105,
+      organizationName: 'Emerald City Poker',
+      tier: 'club',
+    });
+    expect(JSON.stringify(bridgeRes)).not.toContain('secret.owner@emeraldcity.com');
+    expect(JSON.stringify(bridgeRes)).not.toContain('2065550188');
+
+    // 3. Catches network rejections cleanly ({ ok: false })
+    expect(
+      await notifyWorldHubCommanderTrialProvisioned({
+        outreachToken: token,
+        venueId: 3105,
+        organizationName: 'Timeout Club',
+        tier: 'club',
+        fetchImpl: async () => {
+          throw new Error('AbortError: Timed Out');
+        },
+      }),
+    ).toEqual({ ok: false });
+
+    // 4. End-to-end POST /api/create-subscription fires record_commander_trial_provisioned AFTER venue & subscription creation
+    harness.db.rpcHandlers.fn_a_banned_network_cannot_create_an_account = () => ({
+      data: {},
+      error: null,
+    });
+    harness.db.tables.commander_venue_reward_rules = [];
+    harness.db.tables.commander_membership_plans = [];
+
+    const growthCaptureCalls = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const urlStr = String(url);
+        if (urlStr.includes('/api/growth/capture')) {
+          growthCaptureCalls.push({
+            url: urlStr,
+            method: init.method,
+            body: JSON.parse(String(init.body || '{}')),
+          });
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, converted: true }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }),
+    );
+
+    const ownerPhone = '5125550142';
+    const subRes = await call(routes.createSubscription, {
+      method: 'POST',
+      headers: { 'x-real-ip': '198.51.100.42' },
+      body: {
+        selectedTier: 'club',
+        existingAccount: false,
+        outreachToken: token,
+        dpaAccepted: true,
+        dpaVersion: '2026-12-25',
+        clubInfo: {
+          name: ' Bayou City Card Club ',
+          address: '410 Main St',
+          city: 'Houston',
+          state: 'TX',
+          zip: '77002',
+          tables: '14',
+          gamesOffered: ['NLH', 'PLO'],
+        },
+        ownerInfo: {
+          name: 'gm-bayou',
+          email: 'gm@bayoucitycardclub.example',
+          phone: ownerPhone,
+          password: 'StrongPassword123!',
+          phone_proof: signPhoneProof(ownerPhone),
+        },
+      },
+    });
+
+    expect(subRes.statusCode).toBe(200);
+    expect(subRes.body.success).toBe(true);
+    expect(subRes.body.venueId).toBeTruthy();
+    expect(growthCaptureCalls).toHaveLength(1);
+    expect(growthCaptureCalls[0]).toEqual({
+      url: 'https://smarter.poker/api/growth/capture',
+      method: 'POST',
+      body: {
+        action: 'record_commander_trial_provisioned',
+        outreachToken: token,
+        venueId: subRes.body.venueId,
+        organizationName: 'Bayou City Card Club',
+        tier: 'club',
+      },
+    });
+
+    // 5. Fault isolation: upstream growth/capture failure NEVER aborts or rolls back trial provisioning
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/growth/capture')) {
+          throw new Error('World Hub Offline');
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }),
+    );
+
+    const secondPhone = '5125550143';
+    const resilientRes = await call(routes.createSubscription, {
+      method: 'POST',
+      headers: { 'x-real-ip': '198.51.100.43' },
+      body: {
+        selectedTier: 'charity',
+        existingAccount: false,
+        outreachToken: token,
+        dpaAccepted: true,
+        dpaVersion: '2026-12-25',
+        clubInfo: {
+          name: 'Resilient Charity Night',
+          city: 'Dallas',
+          state: 'TX',
+          tables: '8',
+          gamesOffered: ['NLH'],
+        },
+        ownerInfo: {
+          name: 'Charity Host',
+          email: 'host@resilientcharity.example',
+          phone: secondPhone,
+          password: 'StrongPassword123!',
+          phone_proof: signPhoneProof(secondPhone),
+        },
+      },
+    });
+    expect(resilientRes.statusCode).toBe(200);
+    expect(resilientRes.body.success).toBe(true);
   });
 });
