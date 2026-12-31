@@ -50,7 +50,7 @@ describe('prices', () => {
     for (const tier of ['home_game', 'charity', 'club']) expect(landing).toContain(`price: displayTierPrice('${tier}')`);
     for (const f of ['pages/commander/index.js', 'pages/commander/register.js']) expect(read(f), f).not.toMatch(/\$(29|49|199|299)\b/);
     expect(landing).not.toMatch(/'\$99'|'\$399'/);
-    expect(landing).not.toMatch(/Free Poker Room|price: '0'|"price": ?"0"/);
+    expect(landing).not.toMatch(/Free Poker Room|(low|high)Price: '/);
     for (const f of ['pages/commander/index.js', 'pages/commander/register.js']) {
       expect(read(f), f).not.toMatch(/14-Day|Start Free Trial/);
     }

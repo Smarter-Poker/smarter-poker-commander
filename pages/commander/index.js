@@ -168,8 +168,8 @@ const COMMANDER_JSON_LD = {
       }
     : {
         '@type': 'AggregateOffer',
-        lowPrice: '49',
-        highPrice: '299',
+        lowPrice: displayTierPrice('home_game').slice(1),
+        highPrice: displayTierPrice('club').slice(1),
         offerCount: 3,
         priceCurrency: 'USD',
       },
