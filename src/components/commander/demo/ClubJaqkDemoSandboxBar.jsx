@@ -30,6 +30,7 @@ import {
   ChevronUp,
   Sparkles,
   CheckCircle2,
+  Copy,
   X,
 } from 'lucide-react';
 import { readStaffSession, currentAccessToken } from '../../../lib/commander/staffSession';
@@ -92,6 +93,23 @@ export function buildUseInMyRoomHref(prospectCtx) {
   if (clean.venueId) params.set('venueId', String(clean.venueId));
   if (clean.pokerTables) params.set('tables', String(clean.pokerTables));
   return `${baseUrl}?${params.toString()}`;
+}
+
+export function buildAbsoluteSelfServeTrialUrl(prospectCtx) {
+  const selfServeTrialHref = buildSelfServeTrialRegisterHref(prospectCtx);
+  return `https://smarter.poker${selfServeTrialHref}`;
+}
+
+export async function copySelfServeTrialLinkToClipboard(prospectCtx = null, clipboardImpl = null) {
+  const activeCtx = prospectCtx || readTabProspectContext();
+  const fullTrialUrl = buildAbsoluteSelfServeTrialUrl(activeCtx);
+  const targetClipboard =
+    clipboardImpl || (typeof navigator !== 'undefined' ? navigator.clipboard : null);
+  if (!targetClipboard || typeof targetClipboard.writeText !== 'function') {
+    throw new Error('Clipboard API Unavailable');
+  }
+  await targetClipboard.writeText(fullTrialUrl);
+  return fullTrialUrl;
 }
 
 export function formatShortMirrorOrgLabel(organizationName, maxChars = 22) {
@@ -187,8 +205,18 @@ export default function ClubJaqkDemoSandboxBar() {
     allExplored: false,
   }));
   const [showGmTour, setShowGmTour] = useState(false);
+  const [copiedTrialLink, setCopiedTrialLink] = useState(false);
   const trackedSurfacesRef = useRef(new Set());
   const mirrorEmailInputRef = useRef(null);
+  const copyTrialTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTrialTimerRef.current) {
+        clearTimeout(copyTrialTimerRef.current);
+      }
+    };
+  }, []);
 
   const syncVisibility = useCallback(() => {
     setVisible(evaluateDemoBarVisibility(router.pathname));
@@ -382,6 +410,22 @@ export default function ClubJaqkDemoSandboxBar() {
     [mirrorEmail, submitCustomMirrorRequest],
   );
 
+  const handleCopyTrialLink = useCallback(async () => {
+    try {
+      await copySelfServeTrialLinkToClipboard(prospectCtx);
+      setCopiedTrialLink(true);
+      if (copyTrialTimerRef.current) {
+        clearTimeout(copyTrialTimerRef.current);
+      }
+      copyTrialTimerRef.current = setTimeout(() => {
+        setCopiedTrialLink(false);
+        copyTrialTimerRef.current = null;
+      }, 2500);
+    } catch {
+      setToastMsg('Could Not Copy Trial Link. Please Copy From Your Browser Address Bar.');
+    }
+  }, [prospectCtx]);
+
   const handleResetFloor = useCallback(async () => {
     if (resetting) return;
     setResetting(true);
@@ -505,110 +549,8 @@ export default function ClubJaqkDemoSandboxBar() {
             })}
           </nav>
 
-          {/* Right GM Tour + Reset + Custom Mirror + Self-Serve Trial + CTA + Labeled Collapse Button */}
+          {/* Right Reset + Custom Mirror + 60-Second GM Guided Tour & Self-Serve Trial Strip + CTA + Labeled Collapse Button */}
           <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
-            <div
-              data-testid="jaqk-gm-guided-tour"
-              className="relative inline-flex shrink-0 items-center"
-            >
-              <button
-                type="button"
-                data-testid="jaqk-gm-tour-toggle"
-                onClick={() => setShowGmTour((prev) => !prev)}
-                aria-expanded={showGmTour}
-                aria-label="Toggle 60-Second GM Tour Checklist"
-                title="60-Second GM Tour Checklist"
-                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors ${
-                  gmTourProgress.allExplored
-                    ? 'border-[#1054AE] bg-[#1054AE]/25 text-[#F2F7FF]'
-                    : 'border-blue-500/50 bg-slate-900 text-blue-200 hover:border-blue-400 hover:text-white'
-                }`}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
-                <span>{`GM Tour ${gmTourProgress.completedCount}/${gmTourProgress.totalSteps}`}</span>
-              </button>
-
-              {showGmTour && (
-                <div
-                  data-testid="jaqk-gm-tour-popover"
-                  className="absolute bottom-full right-0 mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
-                    <div>
-                      <p className="text-xs font-extrabold tracking-wide text-white">
-                        60-Second GM Tour
-                      </p>
-                      <p className="text-[11px] font-medium text-slate-400">
-                        {`${gmTourProgress.completedCount} Of ${gmTourProgress.totalSteps} Surfaces Explored`}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowGmTour(false)}
-                      aria-label="Close GM Tour Checklist"
-                      title="Close GM Tour"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {JAQK_GM_TOUR_STEPS.map((step, idx) => {
-                      if (step.isCta) {
-                        return (
-                          <a
-                            key={step.key}
-                            href={selfServeTrialHref}
-                            onClick={() => setShowGmTour(false)}
-                            data-testid="jaqk-gm-tour-step-trial"
-                            className="mt-2 flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                              <span>{step.label}</span>
-                            </span>
-                            <span className="rounded bg-slate-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-100">
-                              14-Day Trial
-                            </span>
-                          </a>
-                        );
-                      }
-
-                      const isVisited = gmTourProgress.visited.includes(step.key);
-                      return (
-                        <Link
-                          key={step.key}
-                          href={step.path}
-                          onClick={() => setShowGmTour(false)}
-                          data-testid={`jaqk-gm-tour-step-${step.key}`}
-                          className={`flex min-h-[34px] items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                            isVisited
-                              ? 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#F2F7FF]'
-                              : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-blue-500/50 hover:text-white'
-                          }`}
-                        >
-                          <span className="inline-flex items-center gap-2">
-                            {isVisited ? (
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
-                            ) : (
-                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-600 text-[10px] font-bold text-slate-300">
-                                {idx + 1}
-                              </span>
-                            )}
-                            <span>{step.label}</span>
-                          </span>
-                          <span className="text-[11px] font-medium text-blue-300">
-                            {isVisited ? 'Visited' : 'Open'}
-                          </span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
             <button
               type="button"
               onClick={handleResetFloor}
@@ -692,18 +634,146 @@ export default function ClubJaqkDemoSandboxBar() {
               )
             ) : null}
 
-            <a
-              href={buildSelfServeTrialRegisterHref(prospectCtx)}
-              title={
-                prospectCtx?.organizationName
-                  ? `Start 14-Day Free Trial For ${prospectCtx.organizationName}`
-                  : 'Start 14-Day Free Trial'
-              }
-              data-testid="jaqk-launch-self-serve-trial-link"
-              className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-blue-400/60 bg-blue-600 px-2.5 py-1 text-xs font-bold text-white whitespace-nowrap hover:bg-blue-500"
+            <div
+              data-testid="jaqk-gm-guided-tour"
+              className="inline-flex shrink-0 flex-nowrap items-center gap-1.5"
             >
-              <span>Start Free Trial</span>
-            </a>
+              <div className="relative inline-flex shrink-0 items-center">
+                <button
+                  type="button"
+                  data-testid="jaqk-gm-tour-toggle"
+                  onClick={() => setShowGmTour((prev) => !prev)}
+                  aria-expanded={showGmTour}
+                  aria-label="Toggle 60-Second GM Tour Checklist"
+                  title="60-Second GM Tour Checklist"
+                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors ${
+                    gmTourProgress.allExplored
+                      ? 'border-[#1054AE] bg-[#1054AE]/25 text-[#F2F7FF]'
+                      : 'border-blue-500/50 bg-slate-900 text-blue-200 hover:border-blue-400 hover:text-white'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                  <span>{`GM Tour ${gmTourProgress.completedCount}/${gmTourProgress.totalSteps}`}</span>
+                </button>
+
+                {showGmTour && (
+                  <div
+                    data-testid="jaqk-gm-tour-popover"
+                    className="absolute bottom-full right-0 mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                      <div>
+                        <p className="text-xs font-extrabold tracking-wide text-white">
+                          60-Second GM Tour
+                        </p>
+                        <p className="text-[11px] font-medium text-slate-400">
+                          {`${gmTourProgress.completedCount} Of ${gmTourProgress.totalSteps} Surfaces Explored`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowGmTour(false)}
+                        aria-label="Close GM Tour Checklist"
+                        title="Close GM Tour"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {JAQK_GM_TOUR_STEPS.map((step, idx) => {
+                        if (step.isCta) {
+                          return (
+                            <a
+                              key={step.key}
+                              href={selfServeTrialHref}
+                              onClick={() => setShowGmTour(false)}
+                              data-testid="jaqk-gm-tour-step-trial"
+                              className="mt-2 flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>{step.label}</span>
+                              </span>
+                              <span className="rounded bg-slate-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-100">
+                                14-Day Trial
+                              </span>
+                            </a>
+                          );
+                        }
+
+                        const isVisited = gmTourProgress.visited.includes(step.key);
+                        return (
+                          <Link
+                            key={step.key}
+                            href={step.path}
+                            onClick={() => setShowGmTour(false)}
+                            data-testid={`jaqk-gm-tour-step-${step.key}`}
+                            className={`flex min-h-[34px] items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                              isVisited
+                                ? 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#F2F7FF]'
+                                : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-blue-500/50 hover:text-white'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              {isVisited ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                              ) : (
+                                <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-600 text-[10px] font-bold text-slate-300">
+                                  {idx + 1}
+                                </span>
+                              )}
+                              <span>{step.label}</span>
+                            </span>
+                            <span className="text-[11px] font-medium text-blue-300">
+                              {isVisited ? 'Visited' : 'Open'}
+                            </span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <a
+                href={selfServeTrialHref}
+                title={
+                  prospectCtx?.organizationName
+                    ? `Start 14-Day Free Trial For ${prospectCtx.organizationName}`
+                    : 'Start 14-Day Free Trial'
+                }
+                data-testid="jaqk-launch-self-serve-trial-link"
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-blue-400/60 bg-blue-600 px-2.5 py-1 text-xs font-bold text-white whitespace-nowrap hover:bg-blue-500"
+              >
+                <span>Start Free Trial</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={handleCopyTrialLink}
+                data-testid="jaqk-copy-trial-link-btn"
+                aria-label="Copy Pre-Filled Trial Link For Room Owner"
+                title={
+                  prospectCtx?.organizationName
+                    ? `Copy Pre-Filled Trial Link For ${prospectCtx.organizationName}`
+                    : 'Copy Pre-Filled Trial Link For Room Owner'
+                }
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors ${
+                  copiedTrialLink
+                    ? 'border-[#1054AE] bg-[#1054AE]/25 text-[#F2F7FF]'
+                    : 'border-blue-500/50 bg-slate-900 text-blue-200 hover:border-blue-400 hover:text-white'
+                }`}
+              >
+                {copiedTrialLink ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                )}
+                <span>{copiedTrialLink ? 'Copied Trial Link' : 'Copy Trial Link'}</span>
+              </button>
+            </div>
 
             <a
               href={buildUseInMyRoomHref(prospectCtx)}
