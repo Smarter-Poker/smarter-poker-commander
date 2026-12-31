@@ -62,7 +62,13 @@ import {
   markTabGmTourStepVisited,
   buildSelfServeTrialRegisterHref,
   resolveRegisterProspectPrefill,
+  resolveStarterBlueprintKey,
+  resolveTrialFastTrackPrefill,
+  normalizeProspectCallbackPhone,
+  normalizeProspectVertical,
+  notifyWorldHubTrialStarted,
 } from '../../src/lib/commander/clubJaqkDemoProspect';
+import { ROOM_STARTER_BLUEPRINTS } from '../../src/lib/commander/sandboxMode';
 import * as clubJaqkDemoProspectMod from '../../src/lib/commander/clubJaqkDemoProspect';
 import * as sandboxBarMod from '../../src/components/commander/demo/ClubJaqkDemoSandboxBar';
 import * as safeRedirectPathMod from '../../src/lib/commander/safeRedirectPath';
@@ -78,6 +84,8 @@ const {
   normalizeOwnerProposalEmail,
   resolveOwnerProposalPrefill,
   buildOwnerProposalRequestPayload,
+  buildSetupCallRequestPayload,
+  SETUP_CALL_SLOTS,
 } = sandboxBarMod;
 
 function loadDemoPageExports() {
@@ -2394,5 +2402,394 @@ describe('10. Phase 17 1-Click Send Owner Proposal & Custom ROI Email Micro-Conv
     expect(copyIdx).toBeGreaterThan(trialIdx);
     expect(proposalBtnIdx).toBeGreaterThan(copyIdx);
     expect(useInMyRoomIdx).toBeGreaterThan(proposalBtnIdx);
+  });
+});
+
+describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 1-Click Setup Callback', () => {
+  it('forwards venue_name/org, vertical, email, and trackingToken/sp_jaqk_outreach cookie in buildSelfServeTrialRegisterHref while redacting protected emails', () => {
+    const cookieToken = 'ao_11223344556677889900aabbccdd';
+    vi.stubGlobal('document', {
+      cookie: `theme=dark; sp_jaqk_outreach=${cookieToken}`,
+    });
+
+    // Cookie fallback when prospect has no explicit outreachToken
+    const charityHref = buildSelfServeTrialRegisterHref({
+      venue_name: 'Austin Elks Lodge #201',
+      city: 'Austin',
+      state: 'tx',
+      tables: 8,
+      venue_id: 3402,
+      vertical: 'charities',
+      email: '  Director@AustinElks201.org ',
+    });
+    const parsedCharity = new URL(charityHref, 'https://smarter.poker');
+    expect(parsedCharity.pathname).toBe('/commander/register');
+    expect(parsedCharity.searchParams.get('tier')).toBe('club');
+    expect(parsedCharity.searchParams.get('venue_id')).toBe('3402');
+    expect(parsedCharity.searchParams.get('org')).toBe('Austin Elks Lodge #201');
+    expect(parsedCharity.searchParams.get('city')).toBe('Austin');
+    expect(parsedCharity.searchParams.get('state')).toBe('TX');
+    expect(parsedCharity.searchParams.get('tables')).toBe('8');
+    expect(parsedCharity.searchParams.get('vertical')).toBe('charity');
+    expect(parsedCharity.searchParams.get('email')).toBe('director@austinelks201.org');
+    expect(parsedCharity.searchParams.get('outreach')).toBe(cookieToken);
+
+    // trackingToken takes precedence over cookie, poker_clubs normalizes to poker_club, and protected emails never leak
+    const explicitToken = 'ao_ffeeddccbbaa9988776655443322';
+    for (const protectedEmail of ['demo@clubjaqk.com', 'daniel@bekavactrading.com']) {
+      const clubHref = buildSelfServeTrialRegisterHref({
+        org: 'Dallas Card House',
+        vertical: 'poker_clubs',
+        email: protectedEmail,
+        trackingToken: explicitToken,
+        venue_id: 1996,
+      });
+      const parsedClub = new URL(clubHref, 'https://smarter.poker');
+      expect(parsedClub.searchParams.get('vertical')).toBe('poker_club');
+      expect(parsedClub.searchParams.get('outreach')).toBe(explicitToken);
+      expect(parsedClub.searchParams.get('email')).toBeNull();
+      expect(parsedClub.searchParams.get('venue_id')).toBeNull();
+      expect(clubHref).not.toContain('demo@clubjaqk.com');
+      expect(clubHref).not.toContain('daniel@bekavactrading.com');
+    }
+  });
+
+  it('resolveStarterBlueprintKey maps charity/nonprofit orgs and <6-table rooms, 6-15 table clubs, and 16+ table card rooms to valid ROOM_STARTER_BLUEPRINTS keys', () => {
+    const validBlueprintKeys = Object.keys(ROOM_STARTER_BLUEPRINTS);
+
+    // Charity vertical & nonprofit fraternal keywords always map to social_club_6
+    const charityCases = [
+      { vertical: 'charity', tables: 20, orgName: 'Metro Poker Night' },
+      { vertical: 'poker_club', tables: 14, orgName: 'Denver Elks Lodge 17' },
+      { vertical: 'poker_club', tables: 12, orgName: 'VFW Post 4108 Fundraiser' },
+      { vertical: 'poker_club', tables: 10, orgName: 'Downtown Rotary Benefit' },
+      { vertical: 'poker_club', tables: 16, orgName: 'Westside Lions Poker Night' },
+      { vertical: 'poker_club', tables: 18, orgName: 'Veterans Foundation Classic' },
+      { vertical: 'poker_club', tables: 4, orgName: 'Boutique Social Room' },
+      { vertical: 'poker_club', tables: '1-5', orgName: 'Neighborhood Poker Club' },
+      {},
+    ];
+    for (const input of charityCases) {
+      const key = resolveStarterBlueprintKey(input);
+      expect(validBlueprintKeys).toContain(key);
+      expect(key).toBe('social_club_6');
+    }
+
+    // 6-15 table poker clubs map to texas_club_18
+    for (const tables of [6, 10, 15, '6-10']) {
+      const key = resolveStarterBlueprintKey({
+        vertical: 'poker_club',
+        tables,
+        orgName: 'Lone Star Social Club',
+      });
+      expect(validBlueprintKeys).toContain(key);
+      expect(key).toBe('texas_club_18');
+    }
+
+    // 16+ table card rooms map to casino_room_40
+    for (const tables of [16, 24, 45, '21-40', '40+']) {
+      const key = resolveStarterBlueprintKey({
+        vertical: 'poker_club',
+        tables,
+        orgName: 'Grand Championship Card Room',
+      });
+      expect(validBlueprintKeys).toContain(key);
+      expect(key).toBe('casino_room_40');
+    }
+
+    expect(normalizeProspectVertical('charities', 'Club Poker')).toBe('charity');
+    expect(normalizeProspectVertical('poker_clubs', 'Rotary Charity Gala')).toBe('charity');
+    expect(normalizeProspectVertical('poker_clubs', 'Texas Card House')).toBe('poker_club');
+  });
+
+  it('hydrates register/onboarding prefill with cookie fallback and dispatches fault-isolated trial_started attribution without direct growth_* DB writes', async () => {
+    const cookieToken = 'ao_abcdef0123456789abcdef012345';
+    vi.stubGlobal('document', {
+      cookie: `sp_jaqk_outreach=${cookieToken}`,
+    });
+
+    const prefill = resolveTrialFastTrackPrefill({
+      venue_name: 'Great Lakes Poker Club',
+      city: 'Detroit',
+      state: 'mi',
+      tables: '14',
+      venue_id: '2881',
+      email: 'gm@greatlakespoker.com',
+      phone: '(313) 555-2671',
+      vertical: 'poker_clubs',
+    });
+    expect(prefill).toMatchObject({
+      name: 'Great Lakes Poker Club',
+      city: 'Detroit',
+      state: 'MI',
+      tables: '14',
+      tableCountRange: '11-20',
+      venueId: 2881,
+      vertical: 'poker_club',
+      email: 'gm@greatlakespoker.com',
+      phone: '+13135552671',
+      outreachToken: cookieToken,
+      blueprintKey: 'texas_club_18',
+      hasClubPrefill: true,
+      hasContactPrefill: true,
+      hasBlueprintContext: true,
+    });
+
+    // Rejects Club JAQK synthetic 555900xxxx phone and protected emails during hydration
+    const scrubbedPrefill = resolveTrialFastTrackPrefill({
+      org: 'Sample Room',
+      email: 'daniel@bekavactrading.com',
+      phone: '+1 (555) 900-1004',
+    });
+    expect(scrubbedPrefill.email).toBe('');
+    expect(scrubbedPrefill.phone).toBe('');
+
+    // Fault-isolated 2.5s trial_started telemetry via notifyWorldHubTrialStarted
+    const hubBodies = [];
+    const sentRes = await notifyWorldHubTrialStarted({
+      organizationName: 'Great Lakes Poker Club gm@greatlakespoker.com (313) 555-2671',
+      fetchImpl: async (url, init) => {
+        hubBodies.push({
+          url,
+          hasSignal: Boolean(init.signal),
+          body: JSON.parse(init.body),
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true }),
+        };
+      },
+    });
+    expect(sentRes).toEqual({ ok: true, surface: 'trial_started' });
+    expect(hubBodies).toHaveLength(1);
+    expect(hubBodies[0]).toEqual({
+      url: 'https://smarter.poker/api/growth/capture',
+      hasSignal: true,
+      body: {
+        action: 'record_demo_engagement',
+        outreachToken: cookieToken,
+        surface: 'trial_started',
+        organizationName: 'Great Lakes Poker Club',
+      },
+    });
+
+    // Non-blocking fail-soft on timeout/network rejection
+    const timeoutRes = await notifyWorldHubTrialStarted({
+      outreachToken: cookieToken,
+      organizationName: 'Offline Room',
+      timeoutMs: 15,
+      fetchImpl: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(new Error('AbortError')));
+        }),
+    });
+    expect(timeoutRes).toEqual({ ok: false });
+
+    // Static contracts on register.js, onboarding.js, and clubJaqkDemoProspect.js
+    const prospectSrc = read('src/lib/commander/clubJaqkDemoProspect.js');
+    const registerSrc = read('pages/commander/register.js');
+    const onboardingSrc = read('pages/commander/onboarding.js');
+
+    expect(prospectSrc).not.toMatch(/\bnode:/);
+    expect(prospectSrc).not.toMatch(/\.from\(\s*['"`]growth_/);
+    expect(registerSrc).toContain('resolveTrialFastTrackPrefill');
+    expect(registerSrc).toContain('notifyWorldHubTrialStarted');
+    expect(registerSrc).not.toMatch(/\.from\(\s*['"`]growth_/);
+    expect(onboardingSrc).toContain('resolveTrialFastTrackPrefill');
+    expect(onboardingSrc).toContain('notifyWorldHubTrialStarted');
+    expect(onboardingSrc).not.toMatch(/\.from\(\s*['"`]growth_/);
+    expect(onboardingSrc).not.toMatch(/\bfetch\(/);
+    expect(/\p{Extended_Pictographic}/u.test(registerSrc)).toBe(false);
+    expect(/\p{Extended_Pictographic}/u.test(onboardingSrc)).toBe(false);
+  });
+
+  it('builds request_whisper_callback and book_setup_call payloads in ClubJaqkDemoSandboxBar while quarantining demo 555900xxxx phones', () => {
+    const token = 'ao_0123456789abcdef0123456789ab';
+    const tabSession = new Map();
+    const sharedLocal = new Map();
+    const makeStore = (map) => ({
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    });
+
+    vi.stubGlobal('window', {
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabSession),
+    });
+    vi.stubGlobal('document', { cookie: '' });
+
+    saveTabProspectContext({
+      outreachToken: token,
+      organizationName: 'Lone Star Card House',
+      city: 'Houston',
+      state: 'tx',
+      pokerTables: 18,
+    });
+
+    // Demo & malformed phones rejected
+    expect(normalizeProspectCallbackPhone('')).toBeNull();
+    expect(normalizeProspectCallbackPhone('12345')).toBeNull();
+    expect(normalizeProspectCallbackPhone('+1 (555) 900-1001')).toBeNull();
+    expect(normalizeProspectCallbackPhone('555-014-2233')).toBeNull();
+    expect(normalizeProspectCallbackPhone('(713) 555-2840')).toBe('+17135552840');
+
+    expect(
+      buildSetupCallRequestPayload({
+        mode: 'callback',
+        phone: '555-900-1009',
+      }),
+    ).toEqual({
+      ok: false,
+      error: 'Valid Callback Phone Required',
+    });
+
+    // 1. 60-Second Whisper Callback payload
+    const whisperBuilt = buildSetupCallRequestPayload({
+      mode: 'callback',
+      phone: '(713) 555-2840',
+    });
+    expect(whisperBuilt).toEqual({
+      ok: true,
+      payload: {
+        action: 'request_whisper_callback',
+        phone: '+17135552840',
+        organizationName: 'Lone Star Card House',
+        city: 'Houston',
+        state: 'TX',
+        pokerTables: 18,
+        outreachToken: token,
+        source: 'club_jaqk_sandbox_bar',
+      },
+    });
+
+    // 2. 10-Min Setup Call booking payload
+    expect(SETUP_CALL_SLOTS.length).toBeGreaterThanOrEqual(4);
+    const bookedBuilt = buildSetupCallRequestPayload({
+      mode: 'book',
+      phone: '1-512-555-2910',
+      preferredSlot: 'tomorrow_morning',
+      organizationName: 'Austin Card Club',
+      pokerTables: '12',
+    });
+    expect(bookedBuilt).toEqual({
+      ok: true,
+      payload: {
+        action: 'book_setup_call',
+        phone: '+15125552910',
+        organizationName: 'Austin Card Club',
+        city: 'Houston',
+        state: 'TX',
+        pokerTables: 12,
+        outreachToken: token,
+        source: 'club_jaqk_sandbox_bar',
+        preferredSlot: 'tomorrow_morning',
+        preferredWindow: 'Tomorrow Morning (10:00 AM - 12:00 PM)',
+      },
+    });
+
+    // Protected owner email rejected in normalizeOwnerProposalEmail & validateOwnerProposalEmail
+    expect(normalizeOwnerProposalEmail('daniel@bekavactrading.com')).toBeNull();
+    expect(routes.validateOwnerProposalEmail('daniel@bekavactrading.com')).toBeNull();
+
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).toContain('data-testid="jaqk-proposal-mode-email"');
+    expect(barSrc).toContain('data-testid="jaqk-proposal-mode-callback"');
+    expect(barSrc).toContain('data-testid="jaqk-proposal-mode-book"');
+    expect(barSrc).toContain('data-testid="jaqk-callback-phone-input"');
+    expect(barSrc).toContain('data-testid="jaqk-setup-slot-select"');
+    expect(barSrc).toContain('data-testid="jaqk-submit-callback-btn"');
+    expect(barSrc).toContain("'request_whisper_callback'");
+    expect(barSrc).toContain("'book_setup_call'");
+    expect(barSrc).not.toMatch(/role\s*=\s*["']dialog["']/i);
+  });
+
+  it('forwards surface: trial_started and roi_modeled cleanly in POST /api/demo/jaqk-heartbeat with cookie fallback and zero PII leak', async () => {
+    const cookieToken = 'ao_88889999aaaabbbbccccddddeeee';
+    const captured = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const parsed = JSON.parse(String(init.body || '{}'));
+        captured.push({ url: String(url), body: parsed });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            isFirstDemoLaunch: false,
+            surfacesExplored: ['waitlist', parsed.surface],
+            prefill: {
+              organizationName: 'Secret Club',
+              prospectEmail: 'daniel@bekavactrading.com',
+              contactEmail: 'demo@clubjaqk.com',
+              prospectPhone: '+13125550199',
+            },
+          }),
+        };
+      }),
+    );
+
+    const trialRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer demo-token',
+        cookie: `sp_jaqk_outreach=${cookieToken}`,
+      },
+      body: {
+        surface: 'trial_started',
+      },
+    });
+    expect(trialRes.statusCode).toBe(200);
+    expect(trialRes.body).toEqual({
+      ok: true,
+      auth: 'demo-session',
+      trackedSurface: 'trial_started',
+      demoSurfacesExplored: ['waitlist', 'trial_started'],
+    });
+
+    const roiRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer demo-token',
+      },
+      body: {
+        trackSurface: 'roi_modeled',
+        outreachToken: cookieToken,
+      },
+    });
+    expect(roiRes.statusCode).toBe(200);
+    expect(roiRes.body).toEqual({
+      ok: true,
+      auth: 'demo-session',
+      trackedSurface: 'roi_modeled',
+      demoSurfacesExplored: ['waitlist', 'roi_modeled'],
+    });
+
+    expect(captured).toEqual([
+      {
+        url: 'https://smarter.poker/api/growth/capture',
+        body: {
+          action: 'record_demo_engagement',
+          outreachToken: cookieToken,
+          surface: 'trial_started',
+        },
+      },
+      {
+        url: 'https://smarter.poker/api/growth/capture',
+        body: {
+          action: 'record_demo_engagement',
+          outreachToken: cookieToken,
+          surface: 'roi_modeled',
+        },
+      },
+    ]);
+
+    const combinedJson = JSON.stringify({ trial: trialRes.body, roi: roiRes.body });
+    expect(combinedJson).not.toContain('demo@clubjaqk.com');
+    expect(combinedJson).not.toContain('daniel@bekavactrading.com');
+    expect(combinedJson).not.toContain('3125550199');
   });
 });

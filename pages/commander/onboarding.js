@@ -40,6 +40,14 @@ import {
   evaluateCertificationDrill,
   setSandboxMode,
 } from '../../src/lib/commander/sandboxMode';
+import {
+  readTabProspectContext,
+  readOutreachCookieToken,
+  resolveTrialFastTrackPrefill,
+  resolveStarterBlueprintKey,
+  buildSelfServeTrialRegisterHref,
+  notifyWorldHubTrialStarted,
+} from '../../src/lib/commander/clubJaqkDemoProspect';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const BLUEPRINT_LIST = Object.values(ROOM_STARTER_BLUEPRINTS);
@@ -88,6 +96,10 @@ export default function VenueOnboardingPage() {
   const [promoMessage, setPromoMessage] = useState('');
   const [selectedPlan, setSelectedPlan] = useState('');
   const [selectedBlueprintId, setSelectedBlueprintId] = useState('');
+  const [outreachToken, setOutreachToken] = useState(null);
+  const [linkedVenueId, setLinkedVenueId] = useState(null);
+  const [prospectVertical, setProspectVertical] = useState('');
+  const [rawTablesPrefill, setRawTablesPrefill] = useState('');
   const [drillProgress, setDrillProgress] = useState({});
   const [sandboxActivated, setSandboxActivated] = useState(false);
   const [formData, setFormData] = useState({
@@ -164,21 +176,70 @@ export default function VenueOnboardingPage() {
     setSandboxActivated(true);
   }
 
-  // P0 #1: Read ?email= and ?plan= once router.isReady and jump directly to form
+  // Hydrate zero-touch prospect pre-fill (?org=, ?city=, ?state=, ?tables=, ?email=, ?phone=, ?venue_id=, ?vertical=, ?blueprint=, ?outreach=, ?plan=)
+  // plus readTabProspectContext() / readOutreachCookieToken() fallback & auto-matched starter blueprint.
   useEffect(() => {
     if (!router.isReady) return;
     const qEmail = typeof router.query.email === 'string' ? router.query.email.trim() : '';
     const qPlan = typeof router.query.plan === 'string' ? router.query.plan.trim() : '';
-    if (qEmail || qPlan) {
+    const prefill = resolveTrialFastTrackPrefill(router.query, readTabProspectContext());
+    const resolvedEmail = prefill.email || qEmail;
+
+    setOutreachToken(prefill.outreachToken || null);
+    if (prefill.venueId) setLinkedVenueId(prefill.venueId);
+    if (prefill.vertical) setProspectVertical(prefill.vertical);
+    if (prefill.tables) setRawTablesPrefill(prefill.tables);
+    if (qPlan) setSelectedPlan(qPlan);
+
+    const autoBlueprintKey =
+      prefill.blueprintKey
+      || resolveStarterBlueprintKey({
+        vertical: prefill.vertical,
+        tables: prefill.tables,
+        orgName: prefill.name,
+      });
+    const matchedBp = prefill.hasBlueprintContext
+      ? ROOM_STARTER_BLUEPRINTS[autoBlueprintKey] || null
+      : null;
+
+    if (matchedBp) {
+      setSelectedBlueprintId((prev) => prev || matchedBp.id);
+      try {
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          window.sessionStorage.setItem('commander_starter_blueprint', JSON.stringify(matchedBp));
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    const summary = matchedBp
+      ? `Starter Blueprint: ${matchedBp.title} | Default Games: ${matchedBp.defaultGames.join(', ')} | Billing: ${matchedBp.billingLabel} | Call Timer: ${matchedBp.callTimeoutMinutes} Min`
+      : '';
+    const formattedPhone = prefill.phone ? new AsYouType('US').input(prefill.phone) : '';
+
+    if (prefill.hasClubPrefill || prefill.hasContactPrefill || resolvedEmail || matchedBp || qPlan) {
       setFormData((prev) => ({
         ...prev,
-        email: qEmail || prev.email,
-        notes: qPlan && !prev.notes ? `Interested In Plan: ${qPlan}` : prev.notes,
+        venueName: prev.venueName || prefill.name || '',
+        email: prev.email || resolvedEmail || '',
+        phone: prev.phone || formattedPhone || '',
+        city: prev.city || prefill.city || '',
+        state: prev.state || prefill.state || '',
+        tableCount:
+          prev.tableCount || prefill.tableCountRange || matchedBp?.tableCountRange || '',
+        notes: prev.notes
+          ? prev.notes
+          : qPlan
+            ? summary || `Interested In Plan: ${qPlan}`
+            : summary,
       }));
-      if (qPlan) setSelectedPlan(qPlan);
+    }
+
+    if (qPlan || resolvedEmail || prefill.hasClubPrefill || prefill.hasContactPrefill || prefill.venueId) {
       setStep('form');
     }
-  }, [router.isReady, router.query.email, router.query.plan]);
+  }, [router.isReady, router.query]);
 
   function handleApplyBlueprint(bp, openForm = false) {
     if (!bp) return;
@@ -242,6 +303,20 @@ export default function VenueOnboardingPage() {
     setLoading(true);
     setError('');
 
+    const resolvedOutreachToken =
+      outreachToken
+      || resolveTrialFastTrackPrefill(router.query, readTabProspectContext()).outreachToken
+      || readOutreachCookieToken()
+      || null;
+
+    if (resolvedOutreachToken) {
+      void notifyWorldHubTrialStarted({
+        outreachToken: resolvedOutreachToken,
+        organizationName: formData.venueName,
+        surface: 'trial_started',
+      });
+    }
+
     try {
       const res = await commanderFetch('/api/commander/onboarding/request', {
         method: 'POST',
@@ -268,6 +343,22 @@ export default function VenueOnboardingPage() {
       setLoading(false);
     }
   }
+
+  const selfServeRegisterHref = (() => {
+    const baseHref = buildSelfServeTrialRegisterHref({
+      venueId: linkedVenueId,
+      organizationName: formData.venueName,
+      city: formData.city,
+      state: formData.state,
+      tables: rawTablesPrefill || ROOM_STARTER_BLUEPRINTS[selectedBlueprintId]?.tableCount || null,
+      vertical: prospectVertical || undefined,
+      email: formData.email || undefined,
+      outreachToken: outreachToken || undefined,
+    });
+    return selectedBlueprintId
+      ? `${baseHref}&blueprint=${encodeURIComponent(selectedBlueprintId)}`
+      : baseHref;
+  })();
 
   if (submitted) {
     return (
@@ -307,7 +398,7 @@ export default function VenueOnboardingPage() {
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
-              <Link href="/commander/register" className="cmd-btn cmd-btn-primary inline-flex items-center justify-center gap-2">
+              <Link href={selfServeRegisterHref} className="cmd-btn cmd-btn-primary inline-flex items-center justify-center gap-2">
                 <Rocket className="w-4 h-4" />
                 Start Self-Serve Setup Now
               </Link>
@@ -615,7 +706,7 @@ export default function VenueOnboardingPage() {
               {/* Dual-Track Self-Serve + Demo CTAs */}
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
                 <Link
-                  href={selectedBlueprintId ? `/commander/register?blueprint=${encodeURIComponent(selectedBlueprintId)}` : '/commander/register'}
+                  href={selfServeRegisterHref}
                   className="cmd-btn cmd-btn-primary inline-flex items-center justify-center gap-2 px-8 py-4 text-base w-full sm:w-auto"
                 >
                   <Rocket className="w-5 h-5" />
@@ -661,7 +752,7 @@ export default function VenueOnboardingPage() {
                   Back
                 </button>
                 <Link
-                  href="/commander/register"
+                  href={selfServeRegisterHref}
                   className="text-xs text-[#F2F7FF] hover:underline font-medium"
                 >
                   Prefer Instant Setup? Launch Self-Serve

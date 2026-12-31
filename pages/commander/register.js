@@ -48,6 +48,13 @@ import {
   buildRewardRulesPayload,
   parseRewardRules,
 } from '../../src/lib/commander/venueRewards';
+import {
+  readTabProspectContext,
+  readOutreachCookieToken,
+  resolveRegisterProspectPrefill,
+  resolveTrialFastTrackPrefill,
+  notifyWorldHubTrialStarted,
+} from '../../src/lib/commander/clubJaqkDemoProspect';
 
 const RewardProgramCustomizer = dynamic(
   () => import('../../src/components/commander/members/RewardProgramCustomizer'),
@@ -113,88 +120,11 @@ function sanitizeReturnPath(raw) {
   return raw;
 }
 
-const REGISTER_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
-const VALID_STATE_SET = new Set(US_STATES);
-
-function cleanRegText(val, maxLen) {
-  if (typeof val !== 'string') return '';
-  return val.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
-}
-
-function readRegQueryVal(source, keys) {
-  if (!source || typeof source !== 'object') return '';
-  for (const key of keys) {
-    const raw = source[key];
-    const str = Array.isArray(raw) ? raw[0] : raw;
-    if (str !== null && str !== undefined && String(str).trim() !== '') return String(str).trim();
-  }
-  return '';
-}
-
-function readTabProspectContext() {
-  if (typeof window === 'undefined' || !window.sessionStorage) return null;
-  try {
-    const raw = window.sessionStorage.getItem('jaqk_prospect_context');
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function resolveRegisterProspectPrefill(query = {}, tabCtx = null) {
-  const rawQueryOutreach = readRegQueryVal(query, ['outreach', 'outreachToken']);
-  const queryOutreach = REGISTER_TOKEN_RE.test(rawQueryOutreach) ? rawQueryOutreach : null;
-  const tabOutreach =
-    tabCtx?.outreachToken && REGISTER_TOKEN_RE.test(String(tabCtx.outreachToken).trim())
-      ? String(tabCtx.outreachToken).trim()
-      : null;
-  const isDifferentProspect = Boolean(
-    queryOutreach && tabOutreach && queryOutreach.toLowerCase() !== tabOutreach.toLowerCase(),
-  );
-  const fallback = isDifferentProspect ? null : tabCtx;
-  const outreachToken = queryOutreach || (!rawQueryOutreach ? tabOutreach : null);
-
-  const name =
-    cleanRegText(readRegQueryVal(query, ['org', 'organizationName']), 120)
-    || cleanRegText(fallback?.organizationName || '', 120);
-  const city =
-    cleanRegText(readRegQueryVal(query, ['city']), 80)
-    || cleanRegText(fallback?.city || '', 80);
-
-  const rawQueryState = readRegQueryVal(query, ['state']).toUpperCase();
-  const fbState = typeof fallback?.state === 'string' ? fallback.state.trim().toUpperCase() : '';
-  const state = VALID_STATE_SET.has(rawQueryState)
-    ? rawQueryState
-    : (!rawQueryState && VALID_STATE_SET.has(fbState) ? fbState : '');
-
-  const rawTables = readRegQueryVal(query, ['tables', 'pokerTables']);
-  const parsedTables = rawTables ? Number(rawTables) : NaN;
-  const fbTables = Number(fallback?.pokerTables);
-  const tables =
-    rawTables !== '' && Number.isFinite(parsedTables) && parsedTables >= 1 && parsedTables <= 300
-      ? String(Math.round(parsedTables))
-      : (!rawTables && Number.isFinite(fbTables) && fbTables >= 1 && fbTables <= 300
-        ? String(Math.round(fbTables))
-        : '');
-
-  const rawSite = cleanRegText(readRegQueryVal(query, ['website']), 300);
-  const website =
-    rawSite && !/\s|[<>]/.test(rawSite) && !/^(?:javascript|data|vbscript|file):/i.test(rawSite)
-      ? (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(rawSite)
-        ? rawSite
-        : (/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?$/i.test(rawSite) ? `https://${rawSite}` : ''))
-      : '';
-
-  return {
-    name,
-    city,
-    state,
-    tables,
-    website,
-    outreachToken,
-    hasClubPrefill: Boolean(name || city || state || tables || website),
-  };
-}
+const BLUEPRINT_DEFAULT_GAMES = Object.freeze({
+  social_club_6: ['NLH', 'PLO'],
+  texas_club_18: ['NLH', 'PLO', 'Tournaments'],
+  casino_room_40: ['NLH', 'PLO', 'Limit HE', 'Tournaments'],
+});
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -208,9 +138,18 @@ function Registration({ router }) {
   const [setup, setSetup] = useState(null);
   const [notice, setNotice] = useState('');
   const queryTier = typeof router.query.tier === 'string' ? router.query.tier : null;
-  const queryVenueId = !invited && typeof router.query.venue_id === 'string' && /^\d+$/.test(router.query.venue_id.trim())
-    ? Number.parseInt(router.query.venue_id.trim(), 10)
-    : null;
+  const rawQueryVenueId = !invited
+    ? (typeof router.query.venue_id === 'string'
+        ? router.query.venue_id.trim()
+        : typeof router.query.venueId === 'string'
+          ? router.query.venueId.trim()
+          : '')
+    : '';
+  const parsedQueryVenueId = /^\d+$/.test(rawQueryVenueId) ? Number.parseInt(rawQueryVenueId, 10) : null;
+  const queryVenueId =
+    parsedQueryVenueId && parsedQueryVenueId > 0 && parsedQueryVenueId !== 1996
+      ? parsedQueryVenueId
+      : null;
   const queryReturn = useMemo(
     () => invited ? null : sanitizeReturnPath(router.query.return),
     [invited, router.query.return]
@@ -276,17 +215,36 @@ function Registration({ router }) {
     defaultTheme: 'dark',
   });
 
-  // Hydrate cold-outreach / demo query-param defaults (?org=, ?city=, ?state=, ?tables=, ?website=, ?outreach=)
-  // and readTabProspectContext() fallback when !invited without clobbering fetched DB venue data.
+  // Hydrate cold-outreach / demo query-param defaults (?org=, ?city=, ?state=, ?tables=, ?email=, ?phone=, ?venue_id=, ?vertical=, ?blueprint=, ?outreach=)
+  // and readTabProspectContext() / readOutreachCookieToken() fallback when !invited without clobbering fetched DB venue data.
   useEffect(() => {
     if (!router.isReady) return;
     if (invited) {
       setOutreachToken(null);
       return;
     }
-    const prefill = resolveRegisterProspectPrefill(router.query, readTabProspectContext());
+    const prefill = resolveTrialFastTrackPrefill(router.query, readTabProspectContext());
     setOutreachToken(prefill.outreachToken || null);
-    if (!prefill.hasClubPrefill) return;
+
+    if (prefill.email) {
+      setOwnerEmail((prev) => prev || prefill.email);
+    }
+    if (prefill.phone) {
+      const formattedPhone = new AsYouType('US').input(prefill.phone);
+      setOwnerPhone((prev) => prev || formattedPhone);
+    }
+    if (!queryVenueId && prefill.venueId) {
+      setLinkedVenueId((prev) => prev || prefill.venueId);
+    }
+    if (!lockedTier && prefill.vertical === 'charity' && prefill.hasBlueprintContext) {
+      setSelectedTier((prev) => (prev === 'home_game' ? 'charity' : prev));
+    }
+
+    if (!prefill.hasClubPrefill && !prefill.hasContactPrefill && !prefill.hasBlueprintContext) return;
+    const defaultGames = prefill.hasBlueprintContext
+      ? (BLUEPRINT_DEFAULT_GAMES[prefill.blueprintKey] || [])
+      : [];
+    const formattedClubPhone = prefill.phone ? new AsYouType('US').input(prefill.phone) : '';
     setClubInfo((prev) => ({
       ...prev,
       name: prev.name || prefill.name || '',
@@ -294,8 +252,10 @@ function Registration({ router }) {
       state: prev.state || prefill.state || '',
       website: prev.website || prefill.website || '',
       tables: prev.tables || prefill.tables || '',
+      phone: prev.phone || formattedClubPhone || '',
+      gamesOffered: prev.gamesOffered.length > 0 ? prev.gamesOffered : defaultGames,
     }));
-  }, [router.isReady, invited, router.query]);
+  }, [router.isReady, invited, router.query, queryVenueId, lockedTier]);
 
   // Pre-fill existing Poker Near Me listing when arriving via ?venue_id=<id>
   // Uses same-origin /api/commander/venues/:id (zero cross-origin CORS dependency).
@@ -894,8 +854,19 @@ function Registration({ router }) {
       }
 
       const resolvedOutreachToken = !invited
-        ? (outreachToken || resolveRegisterProspectPrefill(router.query, readTabProspectContext()).outreachToken)
+        ? (outreachToken
+            || resolveRegisterProspectPrefill(router.query, readTabProspectContext()).outreachToken
+            || readOutreachCookieToken()
+            || null)
         : null;
+
+      if (resolvedOutreachToken) {
+        void notifyWorldHubTrialStarted({
+          outreachToken: resolvedOutreachToken,
+          organizationName: clubInfo.name,
+          surface: 'trial_started',
+        });
+      }
 
       const res = await fetch('/api/commander/create-subscription', {
         method: 'POST',
