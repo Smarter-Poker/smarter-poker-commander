@@ -28,12 +28,17 @@ import {
   ExternalLink,
   ChevronDown,
   ChevronUp,
+  Sparkles,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import { readStaffSession, currentAccessToken } from '../../../lib/commander/staffSession';
 import {
   PROSPECT_CONTEXT_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  normalizeProspectContactEmail,
+  extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
 } from '../../../lib/commander/clubJaqkDemoProspect';
@@ -42,6 +47,7 @@ export {
   PROSPECT_CONTEXT_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  extractProspectContextFromQuery,
 };
 
 export const JAQK_VENUE_ID = 1996;
@@ -104,8 +110,17 @@ export function sanitizeProspectContext(raw) {
   const exploredSurfaces = Array.isArray(raw.exploredSurfaces)
     ? mergeExploredDemoSurfaces(raw.exploredSurfaces, null, 12)
     : [];
+  const mirrorRequested = raw.mirrorRequested === true;
 
-  if (!outreachToken && !organizationName && !city && !state && !venueSlug && !pokerTables) {
+  if (
+    !outreachToken
+    && !organizationName
+    && !city
+    && !state
+    && !venueId
+    && !venueSlug
+    && !pokerTables
+  ) {
     return null;
   }
 
@@ -119,6 +134,7 @@ export function sanitizeProspectContext(raw) {
     pokerTables,
     vertical,
     exploredSurfaces,
+    ...(mirrorRequested ? { mirrorRequested: true } : {}),
   };
 }
 
@@ -196,8 +212,17 @@ export function buildUseInMyRoomHref(prospectCtx) {
   if (clean.city) params.set('city', clean.city);
   if (clean.state) params.set('state', clean.state);
   if (clean.venueSlug) params.set('venue', clean.venueSlug);
+  if (clean.venueId) params.set('venueId', String(clean.venueId));
   if (clean.pokerTables) params.set('tables', String(clean.pokerTables));
   return `${baseUrl}?${params.toString()}`;
+}
+
+export function formatShortMirrorOrgLabel(organizationName, maxChars = 22) {
+  if (typeof organizationName !== 'string') return '';
+  const trimmed = organizationName.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, Math.max(8, maxChars - 3)).trimEnd()}...`;
 }
 
 const DEMO_SURFACES = Object.freeze([
@@ -273,9 +298,13 @@ export default function ClubJaqkDemoSandboxBar() {
   const [visible, setVisible] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [requestingMirror, setRequestingMirror] = useState(false);
+  const [showInlineMirrorEmail, setShowInlineMirrorEmail] = useState(false);
+  const [mirrorEmail, setMirrorEmail] = useState('');
   const [toastMsg, setToastMsg] = useState(null);
   const [prospectCtx, setProspectCtx] = useState(null);
   const trackedSurfacesRef = useRef(new Set());
+  const mirrorEmailInputRef = useRef(null);
 
   const syncVisibility = useCallback(() => {
     setVisible(evaluateDemoBarVisibility(router.pathname));
@@ -346,7 +375,7 @@ export default function ClubJaqkDemoSandboxBar() {
     persistCollapsedState(nextValue);
   }, []);
 
-  // Allow pressing Escape to collapse the dock whenever no modal dialog is open
+  // Allow pressing Escape to close the inline email prompt or collapse the dock
   useEffect(() => {
     if (!visible || collapsed) return undefined;
     const onKeyDown = (event) => {
@@ -354,11 +383,106 @@ export default function ClubJaqkDemoSandboxBar() {
       if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
         return;
       }
+      if (showInlineMirrorEmail) {
+        setShowInlineMirrorEmail(false);
+        return;
+      }
       toggleCollapsed(true);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, collapsed, toggleCollapsed]);
+  }, [visible, collapsed, showInlineMirrorEmail, toggleCollapsed]);
+
+  const submitCustomMirrorRequest = useCallback(
+    async (explicitEmail = null) => {
+      if (requestingMirror) return;
+      const activeCtx = prospectCtx || readTabProspectContext();
+      const validOutreachToken =
+        activeCtx?.outreachToken && JAQK_OUTREACH_TOKEN_RE.test(activeCtx.outreachToken)
+          ? activeCtx.outreachToken
+          : null;
+      const cleanEmail = explicitEmail ? normalizeProspectContactEmail(explicitEmail) : null;
+
+      if (!validOutreachToken && !cleanEmail) {
+        setToastMsg('Enter A Valid Work Email Address To Request Your Custom Room Mirror.');
+        return;
+      }
+
+      setRequestingMirror(true);
+      setToastMsg(null);
+
+      try {
+        const token = await currentAccessToken();
+        const staff = readStaffSession();
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        if (staff) headers['x-staff-session'] = JSON.stringify(staff);
+
+        const res = await fetch('/api/commander/demo/jaqk-heartbeat', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            requestCustomMirror: true,
+            outreachToken: validOutreachToken,
+            organizationName: activeCtx?.organizationName || null,
+            city: activeCtx?.city || null,
+            state: activeCtx?.state || null,
+            venueId: activeCtx?.venueId || null,
+            venueSlug: activeCtx?.venueSlug || null,
+            pokerTables: activeCtx?.pokerTables || null,
+            ...(cleanEmail ? { contactEmail: cleanEmail } : {}),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok || !data?.ok || !data?.mirrorRequested) {
+          setToastMsg(data?.error || 'Could Not Request Custom Room Mirror. Please Try Again.');
+          setRequestingMirror(false);
+          return;
+        }
+
+        const updated = saveTabProspectContext({
+          ...(activeCtx || {}),
+          organizationName: data.organizationName || activeCtx?.organizationName || null,
+          mirrorRequested: true,
+        });
+        setProspectCtx(updated || { ...(activeCtx || {}), mirrorRequested: true });
+        setShowInlineMirrorEmail(false);
+        setMirrorEmail('');
+        setToastMsg(
+          data.organizationName
+            ? `Custom Room Mirror Requested For ${data.organizationName}`
+            : 'Custom Room Mirror Requested. Check Your Inbox Shortly.',
+        );
+      } catch {
+        setToastMsg('Network Error Requesting Custom Room Mirror.');
+      } finally {
+        setRequestingMirror(false);
+      }
+    },
+    [prospectCtx, requestingMirror],
+  );
+
+  const handleMirrorButtonClick = useCallback(() => {
+    const activeCtx = prospectCtx || readTabProspectContext();
+    if (activeCtx?.outreachToken && JAQK_OUTREACH_TOKEN_RE.test(activeCtx.outreachToken)) {
+      submitCustomMirrorRequest(null);
+      return;
+    }
+    setShowInlineMirrorEmail(true);
+    setToastMsg(null);
+    setTimeout(() => {
+      mirrorEmailInputRef.current?.focus?.();
+    }, 30);
+  }, [prospectCtx, submitCustomMirrorRequest]);
+
+  const handleInlineMirrorEmailSubmit = useCallback(
+    (event) => {
+      event.preventDefault();
+      submitCustomMirrorRequest(mirrorEmail);
+    },
+    [mirrorEmail, submitCustomMirrorRequest],
+  );
 
   const handleResetFloor = useCallback(async () => {
     if (resetting) return;
@@ -481,8 +605,8 @@ export default function ClubJaqkDemoSandboxBar() {
             })}
           </nav>
 
-          {/* Right Reset + CTA + Labeled Collapse Button */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* Right Reset + Custom Mirror + CTA + Labeled Collapse Button */}
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
             <button
               type="button"
               onClick={handleResetFloor}
@@ -493,6 +617,78 @@ export default function ClubJaqkDemoSandboxBar() {
               <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} aria-hidden="true" />
               <span className="hidden lg:inline">{resetting ? 'Resetting...' : 'Reset Floor'}</span>
             </button>
+
+            {prospectCtx?.mirrorRequested === true ? (
+              <span
+                data-testid="jaqk-mirror-requested-pill"
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/15 px-2.5 py-1 text-xs font-bold text-[#F2F7FF] whitespace-nowrap"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
+                <span>Custom Mirror Requested</span>
+              </span>
+            ) : (prospectCtx?.outreachToken || prospectCtx?.organizationName) ? (
+              showInlineMirrorEmail && !prospectCtx?.outreachToken ? (
+                <form
+                  onSubmit={handleInlineMirrorEmailSubmit}
+                  data-testid="jaqk-mirror-inline-email-form"
+                  className="inline-flex shrink-0 flex-nowrap items-center gap-1"
+                >
+                  <input
+                    ref={mirrorEmailInputRef}
+                    type="email"
+                    required
+                    value={mirrorEmail}
+                    onChange={(e) => setMirrorEmail(e.target.value)}
+                    placeholder="Work Email"
+                    aria-label="Work Email For Custom Room Mirror"
+                    data-testid="jaqk-mirror-email-input"
+                    className="h-[32px] w-36 sm:w-44 rounded-lg border border-blue-400/60 bg-slate-900 px-2.5 text-xs font-medium text-white placeholder:text-slate-400 focus:border-blue-300 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={requestingMirror}
+                    data-testid="jaqk-mirror-email-submit"
+                    className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg border border-blue-400/60 bg-blue-600 px-2.5 py-1 text-xs font-bold text-white whitespace-nowrap hover:bg-blue-500 disabled:opacity-60"
+                  >
+                    <span>{requestingMirror ? 'Sending...' : 'Send'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowInlineMirrorEmail(false);
+                      setToastMsg(null);
+                    }}
+                    aria-label="Close Mirror Email Input"
+                    title="Close Email Input"
+                    className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg border border-slate-600 bg-slate-900 px-1.5 py-1 text-xs font-semibold text-slate-300 hover:border-slate-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleMirrorButtonClick}
+                  disabled={requestingMirror}
+                  data-testid="jaqk-request-mirror-btn"
+                  title={
+                    prospectCtx?.organizationName
+                      ? `Request Custom Room Mirror For ${prospectCtx.organizationName}`
+                      : 'Request Custom Room Mirror'
+                  }
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/20 px-2.5 py-1 text-xs font-bold text-[#F2F7FF] whitespace-nowrap hover:border-[#1054AE] hover:text-white disabled:opacity-60"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
+                  <span>
+                    {requestingMirror
+                      ? 'Requesting Mirror...'
+                      : prospectCtx?.organizationName
+                        ? `Mirror For ${formatShortMirrorOrgLabel(prospectCtx.organizationName)}`
+                        : 'Request Custom Mirror'}
+                  </span>
+                </button>
+              )
+            ) : null}
 
             <a
               href={buildUseInMyRoomHref(prospectCtx)}

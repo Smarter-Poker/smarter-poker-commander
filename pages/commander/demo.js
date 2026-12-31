@@ -35,6 +35,7 @@ import { safeRedirectPath } from '../../src/lib/commander/safeRedirectPath';
 import {
   JAQK_OUTREACH_TOKEN_RE,
   PROSPECT_CONTEXT_SESSION_KEY,
+  extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
 } from '../../src/lib/commander/clubJaqkDemoProspect';
 import {
@@ -109,36 +110,50 @@ function formatClockMmSs(seconds) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function firstQueryString(val) {
-  if (Array.isArray(val)) return typeof val[0] === 'string' ? val[0].trim() : '';
-  return typeof val === 'string' ? val.trim() : '';
-}
-
 export function extractDemoQueryProspect(query = {}, cookieSource = null) {
-  const rawQueryOutreach = firstQueryString(query?.outreach);
+  const parsed = extractProspectContextFromQuery(query);
   const cookieOutreach = readOutreachCookieToken(cookieSource);
-  const outreachToken = JAQK_OUTREACH_TOKEN_RE.test(rawQueryOutreach)
-    ? rawQueryOutreach
+  const outreachToken = parsed?.outreachToken
+    ? parsed.outreachToken
     : JAQK_OUTREACH_TOKEN_RE.test(cookieOutreach)
       ? cookieOutreach
       : '';
 
-  const organizationName = firstQueryString(query?.org) || null;
-  const city = firstQueryString(query?.city) || null;
-  const rawState = firstQueryString(query?.state).toUpperCase();
-  const state = /^[A-Z]{2}$/.test(rawState) ? rawState : null;
-  const venueSlug = firstQueryString(query?.venue) || null;
-  const rawTables = Number(firstQueryString(query?.tables));
-  const pokerTables =
-    Number.isFinite(rawTables) && rawTables >= 1 ? Math.min(300, Math.round(rawTables)) : null;
+  return {
+    outreachToken,
+    organizationName: parsed?.organizationName || null,
+    city: parsed?.city || null,
+    state: parsed?.state || null,
+    venueId: parsed?.venueId || null,
+    venueSlug: parsed?.venueSlug || null,
+    pokerTables: parsed?.pokerTables || null,
+    vertical: parsed?.vertical || 'poker_clubs',
+  };
+}
+
+function resolveBrowserQueryProspect(routerQuery = {}, cookieSource = null) {
+  const fromRouter = extractProspectContextFromQuery(routerQuery);
+  const fromWindowSearch =
+    !fromRouter && typeof window !== 'undefined' && window.location?.search
+      ? extractProspectContextFromQuery(window.location.search)
+      : null;
+  const active = fromRouter || fromWindowSearch;
+  const cookieOutreach = readOutreachCookieToken(cookieSource);
+  const outreachToken = active?.outreachToken
+    ? active.outreachToken
+    : JAQK_OUTREACH_TOKEN_RE.test(cookieOutreach)
+      ? cookieOutreach
+      : '';
 
   return {
     outreachToken,
-    organizationName,
-    city,
-    state,
-    venueSlug,
-    pokerTables,
+    organizationName: active?.organizationName || null,
+    city: active?.city || null,
+    state: active?.state || null,
+    venueId: active?.venueId || null,
+    venueSlug: active?.venueSlug || null,
+    pokerTables: active?.pokerTables || null,
+    vertical: active?.vertical || 'poker_clubs',
   };
 }
 
@@ -156,15 +171,15 @@ export default function ClubJaqkDemoLauncherPage() {
   const [prospectCtx, setProspectCtx] = useState(null);
   const autoLaunchedRef = useRef(false);
 
-  // Hydrate tab-isolated prospect context from URL query / sp_jaqk_outreach cookie on mount
+  // Hydrate tab-isolated prospect context from URL query / sp_jaqk_outreach cookie immediately on mount
   useEffect(() => {
-    if (!router.isReady) return;
-    const fromQuery = extractDemoQueryProspect(router.query);
+    const fromQuery = resolveBrowserQueryProspect(router.query);
     if (
       fromQuery.outreachToken
       || fromQuery.organizationName
       || fromQuery.city
       || fromQuery.state
+      || fromQuery.venueId
       || fromQuery.venueSlug
       || fromQuery.pokerTables
     ) {
@@ -173,11 +188,13 @@ export default function ClubJaqkDemoLauncherPage() {
         organizationName: fromQuery.organizationName,
         city: fromQuery.city,
         state: fromQuery.state,
+        venueId: fromQuery.venueId,
         venueSlug: fromQuery.venueSlug,
         pokerTables: fromQuery.pokerTables,
+        vertical: fromQuery.vertical,
       });
       setProspectCtx(saved);
-    } else {
+    } else if (router.isReady) {
       setProspectCtx(readTabProspectContext());
     }
   }, [router.isReady, router.query]);
@@ -233,8 +250,35 @@ export default function ClubJaqkDemoLauncherPage() {
           || (Array.isArray(router.query.next) ? router.query.next[0] : router.query.next)
           || null;
         const safeTarget = resolveDemoSurfaceTarget(rawQueryTarget);
-        const queryProspect = extractDemoQueryProspect(router.query);
-        const existingTabProspect = readTabProspectContext();
+        const queryProspect = resolveBrowserQueryProspect(router.query);
+        const hasQueryProspect = Boolean(
+          queryProspect.outreachToken
+          || queryProspect.organizationName
+          || queryProspect.city
+          || queryProspect.state
+          || queryProspect.venueId
+          || queryProspect.venueSlug
+          || queryProspect.pokerTables,
+        );
+
+        // Immediately persist query prospect context into tab sessionStorage BEFORE launch & redirect
+        let existingTabProspect = readTabProspectContext();
+        if (hasQueryProspect) {
+          existingTabProspect = saveTabProspectContext({
+            outreachToken: queryProspect.outreachToken || null,
+            organizationName: queryProspect.organizationName,
+            city: queryProspect.city,
+            state: queryProspect.state,
+            venueId: queryProspect.venueId,
+            venueSlug: queryProspect.venueSlug,
+            pokerTables: queryProspect.pokerTables,
+            vertical: queryProspect.vertical,
+          });
+          if (existingTabProspect) {
+            setProspectCtx(existingTabProspect);
+          }
+        }
+
         const outreachToken =
           queryProspect.outreachToken || existingTabProspect?.outreachToken || '';
         const launchSurface = safeTarget || '/commander/dashboard';
@@ -267,15 +311,43 @@ export default function ClubJaqkDemoLauncherPage() {
               : null;
           const initialSurfaceKey = resolveJaqkDemoSurfaceKey(launchSurface, 'dashboard');
           const mergedProspect = saveTabProspectContext({
-            outreachToken: serverPrefill?.outreachToken || outreachToken || null,
+            outreachToken:
+              serverPrefill?.outreachToken || outreachToken || existingTabProspect?.outreachToken || null,
             organizationName:
-              serverPrefill?.organizationName || queryProspect.organizationName || null,
-            city: serverPrefill?.city || queryProspect.city || null,
-            state: serverPrefill?.state || queryProspect.state || null,
-            venueId: serverPrefill?.venueId || null,
-            venueSlug: serverPrefill?.venueSlug || queryProspect.venueSlug || null,
-            pokerTables: serverPrefill?.pokerTables || queryProspect.pokerTables || null,
-            vertical: serverPrefill?.vertical || 'poker_clubs',
+              serverPrefill?.organizationName
+              || queryProspect.organizationName
+              || existingTabProspect?.organizationName
+              || null,
+            city:
+              serverPrefill?.city
+              || queryProspect.city
+              || existingTabProspect?.city
+              || null,
+            state:
+              serverPrefill?.state
+              || queryProspect.state
+              || existingTabProspect?.state
+              || null,
+            venueId:
+              serverPrefill?.venueId
+              || queryProspect.venueId
+              || existingTabProspect?.venueId
+              || null,
+            venueSlug:
+              serverPrefill?.venueSlug
+              || queryProspect.venueSlug
+              || existingTabProspect?.venueSlug
+              || null,
+            pokerTables:
+              serverPrefill?.pokerTables
+              || queryProspect.pokerTables
+              || existingTabProspect?.pokerTables
+              || null,
+            vertical:
+              serverPrefill?.vertical
+              || queryProspect.vertical
+              || existingTabProspect?.vertical
+              || 'poker_clubs',
             exploredSurfaces: [initialSurfaceKey],
           });
           if (mergedProspect) {
