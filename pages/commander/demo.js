@@ -112,7 +112,9 @@ function formatClockMmSs(seconds) {
 
 export function extractDemoQueryProspect(query = {}, cookieSource = null) {
   const parsed = extractProspectContextFromQuery(query);
-  const cookieOutreach = readOutreachCookieToken(cookieSource);
+  const cookieOutreach = readOutreachCookieToken(
+    typeof cookieSource === 'string' ? cookieSource : '',
+  );
   const outreachToken = parsed?.outreachToken
     ? parsed.outreachToken
     : JAQK_OUTREACH_TOKEN_RE.test(cookieOutreach)
@@ -131,14 +133,16 @@ export function extractDemoQueryProspect(query = {}, cookieSource = null) {
   };
 }
 
-function resolveBrowserQueryProspect(routerQuery = {}, cookieSource = null) {
+export function resolveBrowserQueryProspect(routerQuery = {}, cookieSource = null) {
   const fromRouter = extractProspectContextFromQuery(routerQuery);
   const fromWindowSearch =
     !fromRouter && typeof window !== 'undefined' && window.location?.search
       ? extractProspectContextFromQuery(window.location.search)
       : null;
   const active = fromRouter || fromWindowSearch;
-  const cookieOutreach = readOutreachCookieToken(cookieSource);
+  const cookieOutreach = readOutreachCookieToken(
+    typeof cookieSource === 'string' ? cookieSource : '',
+  );
   const outreachToken = active?.outreachToken
     ? active.outreachToken
     : JAQK_OUTREACH_TOKEN_RE.test(cookieOutreach)
@@ -157,6 +161,117 @@ function resolveBrowserQueryProspect(routerQuery = {}, cookieSource = null) {
   };
 }
 
+export function mergeDemoProspectPrefill(
+  queryProspect = null,
+  existingTabProspect = null,
+  serverPrefill = null,
+  options = {},
+) {
+  const prefill =
+    serverPrefill && typeof serverPrefill === 'object' ? serverPrefill : null;
+  const query =
+    queryProspect && typeof queryProspect === 'object' ? queryProspect : null;
+  const existing =
+    existingTabProspect && typeof existingTabProspect === 'object'
+      ? existingTabProspect
+      : null;
+
+  const resolvedToken =
+    (query?.outreachToken && JAQK_OUTREACH_TOKEN_RE.test(query.outreachToken)
+      ? query.outreachToken
+      : '')
+    || (prefill?.outreachToken && JAQK_OUTREACH_TOKEN_RE.test(prefill.outreachToken)
+      ? prefill.outreachToken
+      : '')
+    || (existing?.outreachToken && JAQK_OUTREACH_TOKEN_RE.test(existing.outreachToken)
+      ? existing.outreachToken
+      : '')
+    || null;
+
+  const canUseExisting =
+    !existing?.outreachToken
+    || !resolvedToken
+    || existing.outreachToken === resolvedToken;
+  const safeExisting = canUseExisting ? existing : null;
+
+  const explicitQueryVertical =
+    typeof options.explicitVertical === 'string' && options.explicitVertical.trim()
+      ? options.explicitVertical.trim()
+      : null;
+
+  const merged = {
+    outreachToken: resolvedToken,
+    organizationName:
+      query?.organizationName
+      || safeExisting?.organizationName
+      || prefill?.organizationName
+      || null,
+    city:
+      query?.city
+      || safeExisting?.city
+      || prefill?.city
+      || null,
+    state:
+      query?.state
+      || safeExisting?.state
+      || prefill?.state
+      || null,
+    venueId:
+      query?.venueId
+      || safeExisting?.venueId
+      || prefill?.venueId
+      || null,
+    venueSlug:
+      query?.venueSlug
+      || safeExisting?.venueSlug
+      || prefill?.venueSlug
+      || null,
+    pokerTables:
+      query?.pokerTables
+      || safeExisting?.pokerTables
+      || prefill?.pokerTables
+      || null,
+    vertical:
+      explicitQueryVertical
+      || prefill?.vertical
+      || (safeExisting?.vertical && safeExisting.vertical !== 'poker_clubs'
+        ? safeExisting.vertical
+        : null)
+      || query?.vertical
+      || safeExisting?.vertical
+      || 'poker_clubs',
+  };
+
+  if (safeExisting?.mirrorRequested === true) {
+    merged.mirrorRequested = true;
+  }
+
+  const surfaces = [];
+  if (Array.isArray(safeExisting?.exploredSurfaces)) {
+    for (const s of safeExisting.exploredSurfaces) {
+      if (s && !surfaces.includes(s)) surfaces.push(s);
+    }
+  }
+  if (options.initialSurfaceKey && !surfaces.includes(options.initialSurfaceKey)) {
+    surfaces.push(options.initialSurfaceKey);
+  }
+  if (surfaces.length > 0) {
+    merged.exploredSurfaces = surfaces.slice(0, 12);
+  }
+
+  const hasAnyProspectField = Boolean(
+    merged.outreachToken
+    || merged.organizationName
+    || merged.city
+    || merged.state
+    || merged.venueId
+    || merged.venueSlug
+    || merged.pokerTables,
+  );
+
+  return hasAnyProspectField ? merged : null;
+}
+
 function loadSupabase() {
   return import('../../src/lib/supabase').then((m) => m.supabase);
 }
@@ -173,7 +288,19 @@ export default function ClubJaqkDemoLauncherPage() {
 
   // Hydrate tab-isolated prospect context from URL query / sp_jaqk_outreach cookie immediately on mount
   useEffect(() => {
-    const fromQuery = resolveBrowserQueryProspect(router.query);
+    const cookieStr = typeof document !== 'undefined' ? document.cookie : null;
+    const fromQuery = resolveBrowserQueryProspect(router.query, cookieStr);
+    const existing = readTabProspectContext();
+    const rawQueryVertical = Array.isArray(router.query?.vertical)
+      ? router.query.vertical[0]
+      : router.query?.vertical;
+    const explicitVertical =
+      typeof rawQueryVertical === 'string' && rawQueryVertical.trim()
+        ? rawQueryVertical.trim()
+        : typeof window !== 'undefined' && window.location?.search
+          ? new URLSearchParams(window.location.search).get('vertical')
+          : null;
+
     if (
       fromQuery.outreachToken
       || fromQuery.organizationName
@@ -183,19 +310,15 @@ export default function ClubJaqkDemoLauncherPage() {
       || fromQuery.venueSlug
       || fromQuery.pokerTables
     ) {
-      const saved = saveTabProspectContext({
-        outreachToken: fromQuery.outreachToken || null,
-        organizationName: fromQuery.organizationName,
-        city: fromQuery.city,
-        state: fromQuery.state,
-        venueId: fromQuery.venueId,
-        venueSlug: fromQuery.venueSlug,
-        pokerTables: fromQuery.pokerTables,
-        vertical: fromQuery.vertical,
+      const mergedMount = mergeDemoProspectPrefill(fromQuery, existing, null, {
+        explicitVertical,
       });
-      setProspectCtx(saved);
+      if (mergedMount) {
+        const saved = saveTabProspectContext(mergedMount);
+        setProspectCtx(saved || mergedMount);
+      }
     } else if (router.isReady) {
-      setProspectCtx(readTabProspectContext());
+      setProspectCtx(existing);
     }
   }, [router.isReady, router.query]);
 
@@ -250,7 +373,17 @@ export default function ClubJaqkDemoLauncherPage() {
           || (Array.isArray(router.query.next) ? router.query.next[0] : router.query.next)
           || null;
         const safeTarget = resolveDemoSurfaceTarget(rawQueryTarget);
-        const queryProspect = resolveBrowserQueryProspect(router.query);
+        const cookieStr = typeof document !== 'undefined' ? document.cookie : null;
+        const queryProspect = resolveBrowserQueryProspect(router.query, cookieStr);
+        const rawQueryVertical = Array.isArray(router.query?.vertical)
+          ? router.query.vertical[0]
+          : router.query?.vertical;
+        const explicitVertical =
+          typeof rawQueryVertical === 'string' && rawQueryVertical.trim()
+            ? rawQueryVertical.trim()
+            : typeof window !== 'undefined' && window.location?.search
+              ? new URLSearchParams(window.location.search).get('vertical')
+              : null;
         const hasQueryProspect = Boolean(
           queryProspect.outreachToken
           || queryProspect.organizationName
@@ -261,20 +394,17 @@ export default function ClubJaqkDemoLauncherPage() {
           || queryProspect.pokerTables,
         );
 
-        // Immediately persist query prospect context into tab sessionStorage BEFORE launch & redirect
+        // Immediately persist query/cookie prospect context into tab sessionStorage BEFORE launch & redirect
         let existingTabProspect = readTabProspectContext();
         if (hasQueryProspect) {
-          existingTabProspect = saveTabProspectContext({
-            outreachToken: queryProspect.outreachToken || null,
-            organizationName: queryProspect.organizationName,
-            city: queryProspect.city,
-            state: queryProspect.state,
-            venueId: queryProspect.venueId,
-            venueSlug: queryProspect.venueSlug,
-            pokerTables: queryProspect.pokerTables,
-            vertical: queryProspect.vertical,
-          });
-          if (existingTabProspect) {
+          const preLaunchMerged = mergeDemoProspectPrefill(
+            queryProspect,
+            existingTabProspect,
+            null,
+            { explicitVertical },
+          );
+          if (preLaunchMerged) {
+            existingTabProspect = saveTabProspectContext(preLaunchMerged) || preLaunchMerged;
             setProspectCtx(existingTabProspect);
           }
         }
@@ -305,57 +435,33 @@ export default function ClubJaqkDemoLauncherPage() {
         try {
           localStorage.setItem('commander_demo_mode', 'jaqk');
           localStorage.setItem('commander_active_venue_id', '1996');
+        } catch {
+          /* localStorage unavailable in restricted private mode */
+        }
+
+        try {
           const serverPrefill =
-            data.prospectPrefill && typeof data.prospectPrefill === 'object'
+            data?.prospectPrefill && typeof data.prospectPrefill === 'object'
               ? data.prospectPrefill
               : null;
           const initialSurfaceKey = resolveJaqkDemoSurfaceKey(launchSurface, 'dashboard');
-          const mergedProspect = saveTabProspectContext({
-            outreachToken:
-              serverPrefill?.outreachToken || outreachToken || existingTabProspect?.outreachToken || null,
-            organizationName:
-              serverPrefill?.organizationName
-              || queryProspect.organizationName
-              || existingTabProspect?.organizationName
-              || null,
-            city:
-              serverPrefill?.city
-              || queryProspect.city
-              || existingTabProspect?.city
-              || null,
-            state:
-              serverPrefill?.state
-              || queryProspect.state
-              || existingTabProspect?.state
-              || null,
-            venueId:
-              serverPrefill?.venueId
-              || queryProspect.venueId
-              || existingTabProspect?.venueId
-              || null,
-            venueSlug:
-              serverPrefill?.venueSlug
-              || queryProspect.venueSlug
-              || existingTabProspect?.venueSlug
-              || null,
-            pokerTables:
-              serverPrefill?.pokerTables
-              || queryProspect.pokerTables
-              || existingTabProspect?.pokerTables
-              || null,
-            vertical:
-              serverPrefill?.vertical
-              || queryProspect.vertical
-              || existingTabProspect?.vertical
-              || 'poker_clubs',
-            exploredSurfaces: [initialSurfaceKey],
-          });
-          if (mergedProspect) {
-            window.sessionStorage.setItem(
-              PROSPECT_CONTEXT_SESSION_KEY,
-              JSON.stringify(mergedProspect),
-            );
-            setProspectCtx(mergedProspect);
+          const mergedPayload = mergeDemoProspectPrefill(
+            queryProspect,
+            existingTabProspect,
+            serverPrefill,
+            { explicitVertical, initialSurfaceKey },
+          );
+          if (mergedPayload) {
+            const mergedProspect = saveTabProspectContext(mergedPayload);
+            if (mergedProspect) {
+              window.sessionStorage.setItem(
+                PROSPECT_CONTEXT_SESSION_KEY,
+                JSON.stringify(mergedProspect),
+              );
+              setProspectCtx(mergedProspect);
+            } else {
+              setProspectCtx(mergedPayload);
+            }
           }
           if (safeTarget) {
             sessionStorage.setItem('commander_return_url', safeTarget);

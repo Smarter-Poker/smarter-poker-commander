@@ -24,6 +24,7 @@ import {
   JAQK_DEMO_EMAIL,
   JAQK_DEMO_PASSWORD,
   JAQK_DEMO_DISPLAY_NAME,
+  JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   resolveJaqkDemoSurfaceKey,
   recordJaqkOutreachDemoEngagement,
@@ -55,6 +56,64 @@ function buildIsolatedAuthClient() {
   });
 }
 
+export function extractOutreachTokenFromLaunchRequest(req) {
+  const rawBodyToken =
+    typeof req?.body?.outreachToken === 'string' ? req.body.outreachToken.trim() : '';
+  if (rawBodyToken) {
+    return JAQK_OUTREACH_TOKEN_RE.test(rawBodyToken) ? rawBodyToken : '';
+  }
+
+  const rawCookieHeader =
+    typeof req?.headers?.cookie === 'string'
+      ? req.headers.cookie
+      : Array.isArray(req?.headers?.cookie)
+        ? req.headers.cookie.join('; ')
+        : '';
+  if (!rawCookieHeader) return '';
+
+  const cookieName = JAQK_OUTREACH_COOKIE_NAME || 'sp_jaqk_outreach';
+  for (const segment of rawCookieHeader.split(';')) {
+    const eqIndex = segment.indexOf('=');
+    if (eqIndex === -1) continue;
+    const name = segment.slice(0, eqIndex).trim();
+    if (name !== cookieName) continue;
+    const rawValue = segment.slice(eqIndex + 1).trim();
+    if (!rawValue) continue;
+    let decoded = rawValue;
+    try {
+      decoded = decodeURIComponent(rawValue).replace(/^"|"$/g, '').trim();
+    } catch {
+      continue;
+    }
+    if (JAQK_OUTREACH_TOKEN_RE.test(decoded)) {
+      return decoded;
+    }
+  }
+  return '';
+}
+
+function sanitizeLaunchProspectPrefill(prefill, outreachToken) {
+  if (!prefill || typeof prefill !== 'object') {
+    return { outreachToken };
+  }
+  const cleanStr = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const rawState = cleanStr(prefill.state);
+  return {
+    outreachToken,
+    organizationName: cleanStr(prefill.organizationName),
+    city: cleanStr(prefill.city),
+    state: rawState ? rawState.toUpperCase() : null,
+    venueId: Number.isFinite(Number(prefill.venueId)) && Number(prefill.venueId) > 0
+      ? Number(prefill.venueId)
+      : null,
+    venueSlug: cleanStr(prefill.venueSlug),
+    pokerTables: Number.isFinite(Number(prefill.pokerTables)) && Number(prefill.pokerTables) > 0
+      ? Number(prefill.pokerTables)
+      : null,
+    vertical: cleanStr(prefill.vertical) || 'poker_clubs',
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -77,18 +136,18 @@ export default async function handler(req, res) {
     const floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
 
     const rawSurface = typeof req.body?.surface === 'string' ? req.body.surface.trim() : '/commander/dashboard';
-    const outreachToken = typeof req.body?.outreachToken === 'string' ? req.body.outreachToken.trim() : '';
+    const outreachToken = extractOutreachTokenFromLaunchRequest(req);
     let prospectPrefill = null;
 
-    if (JAQK_OUTREACH_TOKEN_RE.test(outreachToken)) {
+    if (outreachToken) {
       const initialSurfaceKey = resolveJaqkDemoSurfaceKey(rawSurface, 'dashboard');
       const engagement = await recordJaqkOutreachDemoEngagement({
         outreachToken,
         surface: initialSurfaceKey,
       });
-      if (engagement?.prefill) {
-        prospectPrefill = engagement.prefill;
-      }
+      prospectPrefill = engagement?.prefill
+        ? sanitizeLaunchProspectPrefill({ ...engagement.prefill, outreachToken }, outreachToken)
+        : { outreachToken };
     }
 
     const authClient = buildIsolatedAuthClient();
