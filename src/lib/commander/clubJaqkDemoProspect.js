@@ -24,6 +24,33 @@ const CHARITY_ORG_KEYWORD_RE = /\b(?:charity|charities|elks|vfw|rotary|lions|fou
 const DEMO_SYNTHETIC_PHONE_RE = /^\+?1?555(?:900\d{4}|01\d{2,5})$/;
 const DEFAULT_WORLD_HUB_ORIGIN = 'https://smarter.poker';
 
+/** The player site's origins. Commander pages are proxied onto them. */
+const PLAYER_SITE_HOSTS = new Set(['smarter.poker', 'www.smarter.poker']);
+const COMMANDER_ORIGIN = 'https://commander.smarter.poker';
+
+/**
+ * Where the demo has to run instead, or null when it may run here.
+ *
+ * The demo signs itself in, and on smarter.poker its login lands in the same
+ * localStorage key ('smarter-poker-auth') as the player's own. Opening it there
+ * signed a paying VIP out and left them on the Hub as the demo account
+ * (2026-12-31). commander.smarter.poker keeps its own storage.
+ *
+ * Pass `surface` only when the visitor picked one: it replaces the query's.
+ */
+export function demoUrlOffPlayerSite(location, surface = null) {
+  const host = String(location?.hostname || '').toLowerCase();
+  if (!PLAYER_SITE_HOSTS.has(host)) return null;
+  const params = new URLSearchParams(location.search || '');
+  if (typeof surface === 'string' && surface) {
+    params.set('surface', surface);
+    params.delete('next');
+    params.delete('manual');
+  }
+  const query = params.toString();
+  return `${COMMANDER_ORIGIN}/commander/demo${query ? `?${query}` : ''}`;
+}
+
 export const JAQK_GM_TOUR_STEPS = Object.freeze([
   { key: 'waitlist', label: 'Waitlist Desk', path: '/commander/waitlist/desk' },
   { key: 'tournaments', label: 'Tournaments', path: '/commander/tournaments' },
