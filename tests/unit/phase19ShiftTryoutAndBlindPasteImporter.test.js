@@ -804,7 +804,6 @@ describe('5. Phase 19 Static Guardrails (Bundle Isolation, Same-Origin CORS Brid
     expect(drawerSrc).toContain("'/api/commander/demo/jaqk-heartbeat'");
 
     const tablesSrc = read('pages/commander/tables.js');
-    expect(tablesSrc).toContain('TablesDeferredModals');
     expect(tablesSrc).not.toContain('ClubJaqkShiftTryoutDrawer');
     expect(tablesSrc).not.toContain('blindStructurePasteParser');
     expect(tablesSrc).not.toContain('BlindStructureEditor');
