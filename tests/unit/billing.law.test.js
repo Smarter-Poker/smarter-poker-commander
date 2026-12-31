@@ -1,12 +1,12 @@
 /**
- * LAW: Club Commander billing. Prices are the owner's (2026-12-07): Home Game
- * $1 a month for 3 months then $29, Charity $199, Club $299 a month, first month $1. Commander never takes
+ * LAW: Club Commander billing. Prices are the owner's : Home Game free
+ * (2026-12-31), Charity $199, Club $299 a month, first month $1. Commander never takes
  * a card or holds a Stripe key: Stripe is reached through the World Hub
  * (billingRelay.js), and Stripe's word comes back through billing-event.js.
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { TIERS, COMMANDER_FREE_MODE, COMMANDER_FIRST_MONTH_PRICE, displayTierTrialTagline } from '../../src/lib/commander/tierConfig';
+import { TIERS, COMMANDER_FREE_MODE, COMMANDER_FIRST_MONTH_PRICE, displayTierPrice, displayTierPeriod, displayTierTrialTagline, tierIsFree } from '../../src/lib/commander/tierConfig';
 import { commanderStatusFor, subscriptionPatch, applySubscription, applyInvoice } from '../../src/lib/commander/billingState.js';
 import { callBilling } from '../../src/lib/commander/billingRelay.js';
 import { verifyRelayTicket, RELAY_PURPOSE_BILLING } from '../../src/lib/relay/relayTicket.js';
@@ -37,11 +37,11 @@ function fakeDb(rows = []) {
 
 describe('prices', () => {
   it('are the owner prices, with pricing switched on and a $1 first month', () => {
-    expect([TIERS.home_game.price, TIERS.charity.price, TIERS.club.price]).toEqual([29, 199, 299]);
+    expect([TIERS.home_game.price, TIERS.charity.price, TIERS.club.price]).toEqual([0, 199, 299]);
     expect(COMMANDER_FREE_MODE).toBe(false);
     expect(COMMANDER_FIRST_MONTH_PRICE).toBe(1);
     expect(displayTierTrialTagline()).toBe('First Month $1');
-    expect(displayTierTrialTagline('home_game')).toBe('First 3 Months $1 A Month');
+    expect(displayTierTrialTagline('home_game')).toBe('No Credit Card Required');
     expect(displayTierTrialTagline('club')).toBe('First Month $1');
   });
   it('the landing page and sign-up show them and no 14-day trial is promised', () => {
@@ -63,11 +63,22 @@ describe('no card is ever taken by Commander', () => {
   it('sign-up always skips the old card path and opens Stripe Checkout instead', () => {
     const create = read('pages/api/create-subscription.js');
     expect(create).toMatch(/const skipPayment = true;/);
-    expect(create).toMatch(/callBilling\(\{ action: 'checkout', venue_id: venueId, tier, email, first_month: true, /);
-    // A host pays before listing: no button skips Stripe, and Stripe returns them to the listing.
-    expect(create).toMatch(/tier === 'home_game' && !invited \? HOME_GAME_RETURN/);
-    expect(create).toContain("success_url: 'https://smarter.poker/hub/commander/home-games/create?from=club_commander'");
-    expect(read('pages/commander/register.js')).toContain('{!(isHomeGameFlow && !invited && registrationResult?.checkoutUrl) && <SatinButton');
+    expect(create).toMatch(/callBilling\(\{ action: 'checkout', venue_id: venueId, tier, email, first_month: true \}\)/);
+  });
+  it('a home game is free: active at once, no trial to run out, no checkout, shown as Free', () => {
+    expect([displayTierPrice('home_game'), displayTierPeriod('home_game'), tierIsFree('home_game'), tierIsFree('charity'), tierIsFree('club')]).toEqual(['Free', '', true, false, false]);
+    const create = read('pages/api/create-subscription.js');
+    expect(create).toMatch(/const freePlan = tierIsFree\(tier\);/);
+    expect(create).toMatch(/const initialTrialEndsAt = !freePlan && /);
+    expect(create).toMatch(/const initialStatus = freePlan\s+\? 'active'/);
+    expect(create).toMatch(/if \(!freePlan\) try \{\s+const checkout = await callBilling/);
+    // A home is never published as a poker room, invited or not.
+    expect(create).toMatch(/tier === 'home_game' \? \{ is_suppressed: true \}/);
+    expect(create).toMatch(/if \(tier !== 'home_game'\) \{\s+try \{\s+const socialRes/);
+    // Nothing can open a payment for it later either.
+    expect(read('pages/api/billing/index.js')).toMatch(/const PLANS = \['charity', 'club'\];/);
+    expect(read('pages/api/setup-stripe-products.js')).not.toMatch(/tier: 'home_game'/);
+    for (const f of ['pages/commander/register.js', 'pages/commander/index.js', 'src/components/commander/settings/PlanBillingPanel.jsx']) expect(read(f), f).not.toMatch(/Months? At|First 3 Months|tierIntroMonths|intro_months/);
   });
   it('the relay signs its exact body for the billing purpose', async () => {
     let seen;

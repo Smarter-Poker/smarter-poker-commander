@@ -28,9 +28,8 @@ import { copyText } from '../../../lib/commander/copyText';
 const ALLOWED_PROVISIONER_ROLES = new Set(['owner', 'admin']);
 
 const TIER_LABELS = {
-  home_game: 'Club Commander Home Game ($99 / Month)',
   charity: 'Club Commander Charity ($199 / Month)',
-  club: 'Club Commander Club ($399 / Month)',
+  club: 'Club Commander Club ($299 / Month)',
 };
 
 export default function StripeCatalogProvisionerCard({ staffRole = '' }) {

@@ -29,12 +29,6 @@ function getStripeClient() {
 
 const PRODUCTS = [
   {
-    tier: 'home_game',
-    name: 'Club Commander Home Game',
-    description: 'Up to 5 tables, 3 staff accounts, 100 SMS/month',
-    price: 9900,
-  },
-  {
     tier: 'charity',
     name: 'Club Commander Charity',
     description: 'Up to 15 tables, 10 staff accounts, 500 SMS/month, full operations suite',
@@ -44,7 +38,7 @@ const PRODUCTS = [
     tier: 'club',
     name: 'Club Commander Club',
     description: 'Unlimited tables, staff, SMS. Paid memberships, time billing, priority support',
-    price: 39900,
+    price: 29900,
   },
 ];
 
