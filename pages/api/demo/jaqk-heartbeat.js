@@ -51,7 +51,7 @@ export function validateOwnerProposalEmail(rawEmail) {
   const trimmed = rawEmail.trim().toLowerCase();
   if (!trimmed || trimmed.length > 254) return null;
   if (/[<>\u0000-\u001F\u007F]/.test(trimmed)) return null;
-  if (isClubJaqkDemoEmail(trimmed)) return null;
+  if (isClubJaqkDemoEmail(trimmed) || trimmed === 'daniel@bekavactrading.com') return null;
   if (!OWNER_PROPOSAL_EMAIL_RE.test(trimmed)) return null;
   return trimmed;
 }
@@ -252,8 +252,17 @@ export default async function handler(req, res) {
     const forceReset = Boolean(req.body?.forceReset);
     const requestCustomMirror = Boolean(req.body?.requestCustomMirror);
     const sendOwnerProposal = req.body?.sendOwnerProposal === true;
-    const rawTrackSurface = typeof req.body?.trackSurface === 'string' ? req.body.trackSurface.trim() : '';
-    const outreachToken = typeof req.body?.outreachToken === 'string' ? req.body.outreachToken.trim() : '';
+    const rawTrackSurface =
+      typeof req.body?.trackSurface === 'string' && req.body.trackSurface.trim()
+        ? req.body.trackSurface.trim()
+        : typeof req.body?.surface === 'string' && req.body.surface.trim()
+          ? req.body.surface.trim()
+          : '';
+    const rawBodyOutreachToken =
+      typeof req.body?.outreachToken === 'string' ? req.body.outreachToken.trim() : '';
+    const outreachToken = rawBodyOutreachToken
+      ? rawBodyOutreachToken
+      : extractOwnerProposalOutreachToken('', req) || '';
     const isSurfaceTrackOnly =
       Boolean(rawTrackSurface)
       && !forceReset

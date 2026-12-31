@@ -14,6 +14,16 @@ export const JAQK_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{16,64}$/i;
 export const REGISTER_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
 export const JAQK_PROSPECT_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[a-z0-9-]{2,}$/i;
 
+const REDACTED_JAQK_EMAILS = new Set([
+  'demo@clubjaqk.com',
+  'daniel@bekavactrading.com',
+]);
+
+const CHARITY_VERTICAL_RE = /\b(?:charity|charities|charity_nights|nonprofit|non-profit|fundraiser|501c3|fraternal)\b/i;
+const CHARITY_ORG_KEYWORD_RE = /\b(?:charity|charities|elks|vfw|rotary|lions|foundation|legion|knights|kiwanis|eagles|moose|shriners|nonprofit|non-profit|fundraiser|benefit)\b/i;
+const DEMO_SYNTHETIC_PHONE_RE = /^\+?1?555(?:900\d{4}|01\d{2,5})$/;
+const DEFAULT_WORLD_HUB_ORIGIN = 'https://smarter.poker';
+
 export const JAQK_GM_TOUR_STEPS = Object.freeze([
   { key: 'waitlist', label: 'Waitlist Desk', path: '/commander/waitlist/desk' },
   { key: 'tournaments', label: 'Tournaments', path: '/commander/tournaments' },
@@ -68,9 +78,115 @@ export function normalizeProspectContactEmail(rawEmail) {
   if (typeof rawEmail !== 'string') return null;
   const trimmed = rawEmail.trim().toLowerCase();
   if (!trimmed || trimmed.length > 254) return null;
-  if (trimmed === 'demo@clubjaqk.com') return null;
+  if (REDACTED_JAQK_EMAILS.has(trimmed)) return null;
   if (!JAQK_PROSPECT_EMAIL_RE.test(trimmed)) return null;
   return trimmed;
+}
+
+/**
+ * Validates and normalizes a US or international prospect phone number into E.164
+ * while strictly rejecting Club JAQK synthetic `555900xxxx` / `55501xx` numbers.
+ */
+export function normalizeProspectCallbackPhone(rawPhone) {
+  if (typeof rawPhone !== 'string' && typeof rawPhone !== 'number') return null;
+  const trimmed = String(rawPhone).trim();
+  if (!trimmed) return null;
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 10 || digits.length > 15) return null;
+  if (/^0+$/.test(digits)) return null;
+
+  let e164 = '';
+  if (digits.length === 10) {
+    if (digits[0] === '0' || digits[0] === '1') return null;
+    e164 = `+1${digits}`;
+  } else if (digits.length === 11 && digits.startsWith('1')) {
+    if (digits[1] === '0' || digits[1] === '1') return null;
+    e164 = `+${digits}`;
+  } else if (trimmed.startsWith('+')) {
+    e164 = `+${digits}`;
+  } else {
+    return null;
+  }
+
+  if (DEMO_SYNTHETIC_PHONE_RE.test(e164) || DEMO_SYNTHETIC_PHONE_RE.test(digits)) {
+    return null;
+  }
+  return e164;
+}
+
+/**
+ * Normalizes any prospect vertical label or charity organization hint into
+ * canonical `'charity'` or `'poker_club'`.
+ */
+export function normalizeProspectVertical(rawVertical, orgName = '') {
+  const v = typeof rawVertical === 'string' ? rawVertical.trim().toLowerCase() : '';
+  const org = typeof orgName === 'string' ? orgName.trim() : '';
+  if ((v && CHARITY_VERTICAL_RE.test(v)) || (org && CHARITY_ORG_KEYWORD_RE.test(org))) {
+    return 'charity';
+  }
+  return 'poker_club';
+}
+
+function parseProspectTableCountNumber(rawTables) {
+  if (typeof rawTables === 'number' && Number.isFinite(rawTables) && rawTables > 0) {
+    return Math.min(300, Math.round(rawTables));
+  }
+  if (typeof rawTables !== 'string') return NaN;
+  const trimmed = rawTables.trim();
+  if (!trimmed) return NaN;
+  const rangeMatch = trimmed.match(/^(\d+)\s*-\s*(\d+)$/);
+  if (rangeMatch) {
+    const low = Number(rangeMatch[1]);
+    const high = Number(rangeMatch[2]);
+    if (Number.isFinite(low) && Number.isFinite(high) && high >= low) {
+      return Math.round((low + high) / 2);
+    }
+  }
+  const plusMatch = trimmed.match(/^(\d+)\s*\+$/);
+  if (plusMatch) {
+    const base = Number(plusMatch[1]);
+    if (Number.isFinite(base) && base > 0) return Math.min(300, base);
+  }
+  const numeric = Number(trimmed);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.min(300, Math.round(numeric)) : NaN;
+}
+
+/**
+ * Maps a numeric table count into `onboarding.js` `<select name="tableCount">` range values.
+ */
+export function mapTablesToOnboardingRange(rawTables) {
+  if (typeof rawTables === 'string') {
+    const t = rawTables.trim();
+    if (['1-5', '6-10', '11-20', '21-40', '40+'].includes(t)) return t;
+  }
+  const count = parseProspectTableCountNumber(rawTables);
+  if (!Number.isFinite(count) || count < 1) return '';
+  if (count <= 5) return '1-5';
+  if (count <= 10) return '6-10';
+  if (count <= 20) return '11-20';
+  if (count <= 40) return '21-40';
+  return '40+';
+}
+
+/**
+ * Pure isomorphic mapper returning the best-fit `ROOM_STARTER_BLUEPRINTS` key in `onboarding.js`:
+ *   - Charity / nonprofit prospects (`charity` / `elks` / `vfw` / `rotary` / `lions` / `foundation`)
+ *     or small `< 6`-table rooms -> `'social_club_6'`
+ *   - `6-15` table clubs -> `'texas_club_18'`
+ *   - `16+` table card rooms -> `'casino_room_40'`
+ */
+export function resolveStarterBlueprintKey({ vertical = '', tables = null, orgName = '' } = {}) {
+  if (normalizeProspectVertical(vertical, orgName) === 'charity') {
+    return 'social_club_6';
+  }
+  const count = parseProspectTableCountNumber(tables);
+  if (!Number.isFinite(count) || count < 6) {
+    return 'social_club_6';
+  }
+  if (count <= 15) {
+    return 'texas_club_18';
+  }
+  return 'casino_room_40';
 }
 
 /**
@@ -95,11 +211,11 @@ export function extractProspectContextFromQuery(query) {
     return null;
   }
 
-  const rawOutreach = readFirstQueryParam(source, ['outreach', 'outreachToken']);
+  const rawOutreach = readFirstQueryParam(source, ['outreach', 'outreachToken', 'trackingToken', 'tracking_token']);
   const outreachToken = JAQK_OUTREACH_TOKEN_RE.test(rawOutreach) ? rawOutreach : null;
 
   const organizationName = cleanProspectText(
-    readFirstQueryParam(source, ['org', 'organizationName']),
+    readFirstQueryParam(source, ['org', 'venue_name', 'venueName', 'organizationName', 'organization_name']),
     140,
   );
   const city = cleanProspectText(readFirstQueryParam(source, ['city']), 80);
@@ -168,6 +284,10 @@ const ALLOWED_DEMO_SURFACE_KEYS = new Set([
   'staff',
   'floor',
   'dealers',
+  'trial_started',
+  'roi_modeled',
+  'callback_requested',
+  'setup_call_booked',
 ]);
 
 /**
@@ -208,6 +328,18 @@ export function resolveJaqkDemoSurfaceKey(rawSurface, fallback = null) {
   }
   if (cleaned === 'kiosk' || cleaned.startsWith('/commander/kiosk')) {
     return 'kiosk';
+  }
+  if (
+    cleaned === 'trial_started'
+    || cleaned === 'register'
+    || cleaned === 'onboarding'
+    || cleaned.startsWith('/commander/register')
+    || cleaned.startsWith('/commander/onboarding')
+  ) {
+    return 'trial_started';
+  }
+  if (cleaned === 'roi_modeled' || cleaned === 'roi') {
+    return 'roi_modeled';
   }
 
   if (ALLOWED_DEMO_SURFACE_KEYS.has(cleaned)) {
@@ -505,11 +637,22 @@ export function markTabGmTourStepVisited(pathname) {
 /**
  * Builds the 1-click self-serve 14-day Club trial registration URL
  * (`/commander/register?tier=club`) pre-filled with `venue_id`, `org`, `city`,
- * `state`, `tables`, and `outreach` (`ao_...`) when present.
+ * `state`, `tables`, `vertical`, `email`, and `outreach` (`ao_...`) when present.
  */
 export function buildSelfServeTrialRegisterHref(ctx) {
   const params = new URLSearchParams();
-  params.set('tier', 'club');
+  const explicitTier =
+    ctx && typeof ctx === 'object' && !Array.isArray(ctx) && typeof ctx.tier === 'string'
+      ? ctx.tier.trim().toLowerCase()
+      : '';
+  params.set(
+    'tier',
+    explicitTier === 'charity' || explicitTier === 'home_game' || explicitTier === 'club'
+      ? explicitTier
+      : 'club',
+  );
+
+  let resolvedToken = '';
 
   if (ctx && typeof ctx === 'object' && !Array.isArray(ctx)) {
     const rawVenueId = Number(ctx.venueId ?? ctx.venue_id);
@@ -517,14 +660,19 @@ export function buildSelfServeTrialRegisterHref(ctx) {
       params.set('venue_id', String(rawVenueId));
     }
 
-    const org = cleanProspectText(
-      typeof ctx.organizationName === 'string'
+    const rawOrgSource =
+      typeof ctx.organizationName === 'string' && ctx.organizationName.trim()
         ? ctx.organizationName
-        : typeof ctx.org === 'string'
-          ? ctx.org
-          : '',
-      120,
-    );
+        : typeof ctx.organization_name === 'string' && ctx.organization_name.trim()
+          ? ctx.organization_name
+          : typeof ctx.org === 'string' && ctx.org.trim()
+            ? ctx.org
+            : typeof ctx.venue_name === 'string' && ctx.venue_name.trim()
+              ? ctx.venue_name
+              : typeof ctx.venueName === 'string' && ctx.venueName.trim()
+                ? ctx.venueName
+                : '';
+    const org = cleanProspectText(rawOrgSource, 120);
     if (org) params.set('org', org);
 
     const city = cleanProspectText(typeof ctx.city === 'string' ? ctx.city : '', 80);
@@ -535,20 +683,50 @@ export function buildSelfServeTrialRegisterHref(ctx) {
       params.set('state', rawState);
     }
 
-    const rawTables = Number(ctx.pokerTables ?? ctx.tables);
+    const rawTables = Number(
+      ctx.pokerTables ?? ctx.poker_tables ?? ctx.tables ?? ctx.tableCount ?? ctx.table_count,
+    );
     if (Number.isFinite(rawTables) && rawTables >= 1) {
       params.set('tables', String(Math.min(300, Math.round(rawTables))));
     }
 
-    const rawToken =
-      typeof ctx.outreachToken === 'string'
-        ? ctx.outreachToken.trim()
-        : typeof ctx.outreach === 'string'
-          ? ctx.outreach.trim()
-          : '';
-    if (JAQK_OUTREACH_TOKEN_RE.test(rawToken)) {
-      params.set('outreach', rawToken);
+    if (typeof ctx.vertical === 'string' && ctx.vertical.trim()) {
+      params.set('vertical', normalizeProspectVertical(ctx.vertical, org || ''));
     }
+
+    const rawEmailSource =
+      ctx.email ?? ctx.contactEmail ?? ctx.prospectEmail ?? ctx.prospect_email ?? ctx.ownerEmail;
+    const cleanEmail = normalizeProspectContactEmail(rawEmailSource);
+    if (cleanEmail) {
+      params.set('email', cleanEmail);
+    }
+
+    const rawToken =
+      typeof ctx.outreachToken === 'string' && ctx.outreachToken.trim()
+        ? ctx.outreachToken.trim()
+        : typeof ctx.outreach === 'string' && ctx.outreach.trim()
+          ? ctx.outreach.trim()
+          : typeof ctx.trackingToken === 'string' && ctx.trackingToken.trim()
+            ? ctx.trackingToken.trim()
+            : typeof ctx.tracking_token === 'string' && ctx.tracking_token.trim()
+              ? ctx.tracking_token.trim()
+              : '';
+    if (JAQK_OUTREACH_TOKEN_RE.test(rawToken)) {
+      resolvedToken = rawToken;
+    } else if (!rawToken && typeof ctx.cookie === 'string') {
+      resolvedToken = readOutreachCookieToken(ctx.cookie);
+    }
+  }
+
+  if (!resolvedToken) {
+    const cookieFallback = readOutreachCookieToken();
+    if (JAQK_OUTREACH_TOKEN_RE.test(cookieFallback)) {
+      resolvedToken = cookieFallback;
+    }
+  }
+
+  if (resolvedToken) {
+    params.set('outreach', resolvedToken);
   }
 
   return `/commander/register?${params.toString()}`;
@@ -585,7 +763,12 @@ export function resolveRegisterProspectPrefill(query = {}, tabCtx = null) {
     source = {};
   }
 
-  const rawQueryOutreach = readFirstQueryParam(source, ['outreach', 'outreachToken']);
+  const rawQueryOutreach = readFirstQueryParam(source, [
+    'outreach',
+    'outreachToken',
+    'trackingToken',
+    'tracking_token',
+  ]);
   const queryOutreach = REGISTER_OUTREACH_TOKEN_RE.test(rawQueryOutreach) ? rawQueryOutreach : null;
 
   const cleanTab = sanitizeProspectContext(tabCtx);
@@ -594,13 +777,23 @@ export function resolveRegisterProspectPrefill(query = {}, tabCtx = null) {
       ? cleanTab.outreachToken
       : null;
 
+  const cookieOutreachRaw = readOutreachCookieToken();
+  const cookieOutreach =
+    cookieOutreachRaw && REGISTER_OUTREACH_TOKEN_RE.test(cookieOutreachRaw)
+      ? cookieOutreachRaw
+      : null;
+
   const isDifferentProspect = Boolean(
     queryOutreach && tabOutreach && queryOutreach.toLowerCase() !== tabOutreach.toLowerCase(),
   );
   const fallback = isDifferentProspect ? null : cleanTab;
-  const outreachToken = queryOutreach || (!rawQueryOutreach ? tabOutreach : null);
+  const outreachToken =
+    queryOutreach || (!rawQueryOutreach ? tabOutreach || cookieOutreach : null);
 
-  const queryOrg = cleanProspectText(readFirstQueryParam(source, ['org', 'organizationName']), 120);
+  const queryOrg = cleanProspectText(
+    readFirstQueryParam(source, ['org', 'venue_name', 'venueName', 'organizationName', 'organization_name']),
+    120,
+  );
   const fallbackOrg = fallback?.organizationName ? cleanProspectText(fallback.organizationName, 120) : null;
   const name = queryOrg || fallbackOrg || '';
 
@@ -642,4 +835,182 @@ export function resolveRegisterProspectPrefill(query = {}, tabCtx = null) {
     outreachToken,
     hasClubPrefill: Boolean(name || city || state || tables || website),
   };
+}
+
+const VALID_BLUEPRINT_KEYS = new Set([
+  'social_club_6',
+  'texas_club_18',
+  'casino_room_40',
+]);
+
+/**
+ * Resolves full zero-touch pre-fill context for `/commander/register` and
+ * `/commander/onboarding`, hydrating `name`, `city`, `state`, `tables`,
+ * `tableCountRange`, `venueId`, `vertical`, `email`, `phone`, `website`,
+ * `outreachToken`, and best-fit `blueprintKey` from URL query params,
+ * `readTabProspectContext()`, or `readOutreachCookieToken()`.
+ */
+export function resolveTrialFastTrackPrefill(query = {}, tabCtx = null, cookieSource = null) {
+  let source = query;
+  if (typeof query === 'string') {
+    const trimmed = query.trim();
+    const rawSearch = trimmed.includes('?') ? trimmed.slice(trimmed.indexOf('?') + 1) : trimmed;
+    const hashIdx = rawSearch.indexOf('#');
+    const cleanSearch = hashIdx >= 0 ? rawSearch.slice(0, hashIdx) : rawSearch;
+    source =
+      cleanSearch && typeof URLSearchParams !== 'undefined'
+        ? new URLSearchParams(cleanSearch)
+        : {};
+  } else if (!query || typeof query !== 'object' || Array.isArray(query)) {
+    source = {};
+  }
+
+  const base = resolveRegisterProspectPrefill(source, tabCtx);
+  const rawQueryOutreach = readFirstQueryParam(source, [
+    'outreach',
+    'outreachToken',
+    'trackingToken',
+    'tracking_token',
+  ]);
+  const explicitCookieToken =
+    typeof cookieSource === 'string' ? readOutreachCookieToken(cookieSource) : '';
+  const outreachToken =
+    base.outreachToken
+    || (!rawQueryOutreach && REGISTER_OUTREACH_TOKEN_RE.test(explicitCookieToken)
+      ? explicitCookieToken
+      : null);
+
+  const cleanTab = sanitizeProspectContext(tabCtx);
+  const isDifferentProspect = Boolean(
+    base.outreachToken
+      && cleanTab?.outreachToken
+      && base.outreachToken.toLowerCase() !== cleanTab.outreachToken.toLowerCase(),
+  );
+  const fallback = isDifferentProspect ? null : cleanTab;
+
+  const rawQueryVenueIdStr = readFirstQueryParam(source, ['venue_id', 'venueId']);
+  const parsedQueryVenueId = rawQueryVenueIdStr ? Number(rawQueryVenueIdStr) : NaN;
+  const queryVenueId =
+    Number.isInteger(parsedQueryVenueId) && parsedQueryVenueId > 0 && parsedQueryVenueId !== 1996
+      ? parsedQueryVenueId
+      : null;
+  const fallbackVenueId =
+    !rawQueryVenueIdStr
+    && Number.isInteger(fallback?.venueId)
+    && fallback.venueId > 0
+    && fallback.venueId !== 1996
+      ? fallback.venueId
+      : null;
+  const venueId = queryVenueId || fallbackVenueId || null;
+
+  const rawVertical =
+    readFirstQueryParam(source, ['vertical']) || (fallback?.vertical ? String(fallback.vertical) : '');
+  const vertical = normalizeProspectVertical(rawVertical, base.name);
+
+  const email = normalizeProspectContactEmail(readFirstQueryParam(source, ['email', 'contactEmail'])) || '';
+  const phone = normalizeProspectCallbackPhone(readFirstQueryParam(source, ['phone', 'contactPhone'])) || '';
+
+  const rawBlueprint = readFirstQueryParam(source, ['blueprint', 'blueprintKey']);
+  const blueprintKey = VALID_BLUEPRINT_KEYS.has(rawBlueprint)
+    ? rawBlueprint
+    : resolveStarterBlueprintKey({
+        vertical: rawVertical || vertical,
+        tables: base.tables || readFirstQueryParam(source, ['tables', 'tableCount']),
+        orgName: base.name,
+      });
+
+  const tableCountRange = mapTablesToOnboardingRange(
+    base.tables || readFirstQueryParam(source, ['tableCount', 'tables']),
+  );
+
+  return {
+    ...base,
+    outreachToken,
+    venueId,
+    vertical,
+    email,
+    phone,
+    tableCountRange,
+    blueprintKey,
+    hasContactPrefill: Boolean(email || phone),
+    hasBlueprintContext: Boolean(
+      VALID_BLUEPRINT_KEYS.has(rawBlueprint)
+      || base.hasClubPrefill
+      || rawVertical
+      || outreachToken
+      || venueId,
+    ),
+  };
+}
+
+function scrubPiiFromOrgName(rawOrgName) {
+  const cleaned = cleanProspectText(rawOrgName, 140);
+  if (!cleaned) return null;
+  const withoutEmails = cleaned.replace(/[^\s@<>]+@[^\s@<>]+\.[a-z0-9-]{2,}/gi, ' ');
+  const withoutPhones = withoutEmails.replace(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, ' ');
+  const normalized = withoutPhones.replace(/\s+/g, ' ').trim().slice(0, 120);
+  return normalized || null;
+}
+
+/**
+ * Fires a fault-isolated (2.5s timeout, non-blocking) `POST https://smarter.poker/api/growth/capture`
+ * (`action: 'record_demo_engagement'`, `surface: 'trial_started'`) when a prospect submits
+ * `/commander/register` or `/commander/onboarding` with an outreach attribution token.
+ * Never writes directly to World Hub's `growth_*` tables and never throws or leaks PII.
+ */
+export async function notifyWorldHubTrialStarted({
+  outreachToken = null,
+  organizationName = '',
+  surface = 'trial_started',
+  cookieSource = null,
+  hubOrigin = DEFAULT_WORLD_HUB_ORIGIN,
+  fetchImpl = typeof globalThis !== 'undefined' ? globalThis.fetch : null,
+  timeoutMs = 2500,
+} = {}) {
+  const rawPassed = typeof outreachToken === 'string' ? outreachToken.trim() : '';
+  const resolvedToken = rawPassed
+    ? (JAQK_OUTREACH_TOKEN_RE.test(rawPassed) ? rawPassed : '')
+    : readOutreachCookieToken(cookieSource);
+
+  if (!resolvedToken || !JAQK_OUTREACH_TOKEN_RE.test(resolvedToken) || typeof fetchImpl !== 'function') {
+    return { ok: false, skipped: true };
+  }
+
+  const surfaceKey = resolveJaqkDemoSurfaceKey(surface, 'trial_started') || 'trial_started';
+  const cleanOrg = scrubPiiFromOrgName(organizationName);
+  const cleanOrigin = String(hubOrigin || DEFAULT_WORLD_HUB_ORIGIN).replace(/\/+$/, '');
+  const endpoint = `${cleanOrigin}/api/growth/capture`;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer =
+    controller && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'record_demo_engagement',
+        outreachToken: resolvedToken,
+        surface: surfaceKey,
+        ...(cleanOrg ? { organizationName: cleanOrg } : {}),
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!response || !response.ok) {
+      return { ok: false };
+    }
+    const data = await response.json().catch(() => null);
+    return { ok: Boolean(data && data.ok !== false), surface: surfaceKey };
+  } catch {
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

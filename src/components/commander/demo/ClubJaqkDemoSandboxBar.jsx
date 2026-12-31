@@ -42,6 +42,7 @@ import {
   JAQK_OUTREACH_TOKEN_RE,
   JAQK_GM_TOUR_STEPS,
   normalizeProspectContactEmail,
+  normalizeProspectCallbackPhone,
   extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
@@ -68,6 +69,7 @@ export {
   readTabGmTourProgress,
   markTabGmTourStepVisited,
   buildSelfServeTrialRegisterHref,
+  normalizeProspectCallbackPhone,
 };
 
 export const JAQK_VENUE_ID = 1996;
@@ -76,13 +78,21 @@ export const JAQK_OWNER_EMAIL = 'daniel@bekavactrading.com';
 export const COLLAPSED_STORAGE_KEY = 'jaqk_demo_bar_collapsed';
 export const OWNER_PROPOSAL_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const OWNER_PROPOSAL_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
+export const DEFAULT_WORLD_HUB_ORIGIN = 'https://smarter.poker';
+
+export const SETUP_CALL_SLOTS = Object.freeze([
+  { key: 'today_afternoon', label: 'Today Afternoon (2:00 PM - 5:00 PM)' },
+  { key: 'tomorrow_morning', label: 'Tomorrow Morning (10:00 AM - 12:00 PM)' },
+  { key: 'tomorrow_afternoon', label: 'Tomorrow Afternoon (2:00 PM - 5:00 PM)' },
+  { key: 'this_week_evening', label: 'This Week Pre-Shift (5:00 PM - 7:00 PM)' },
+]);
 
 export function normalizeOwnerProposalEmail(rawEmail) {
   if (typeof rawEmail !== 'string') return null;
   const trimmed = rawEmail.trim().toLowerCase();
   if (!trimmed || trimmed.length > 254) return null;
   if (/[<>\u0000-\u001F\u007F]/.test(trimmed)) return null;
-  if (trimmed === JAQK_DEMO_EMAIL) return null;
+  if (trimmed === JAQK_DEMO_EMAIL || trimmed === JAQK_OWNER_EMAIL) return null;
   if (!OWNER_PROPOSAL_EMAIL_RE.test(trimmed)) return null;
   return trimmed;
 }
@@ -154,6 +164,62 @@ export function buildOwnerProposalRequestPayload({
       state: prefill.state,
       pokerTables: resolvedTables,
       outreachToken: prefill.outreachToken,
+    },
+  };
+}
+
+export function buildSetupCallRequestPayload({
+  mode = 'callback',
+  phone = '',
+  preferredSlot = 'today_afternoon',
+  organizationName = '',
+  pokerTables = '',
+  prospectCtx = null,
+} = {}) {
+  const cleanPhone = normalizeProspectCallbackPhone(phone);
+  if (!cleanPhone) {
+    return {
+      ok: false,
+      error: 'Valid Callback Phone Required',
+    };
+  }
+
+  const prefill = resolveOwnerProposalPrefill(prospectCtx);
+  const rawOrg = typeof organizationName === 'string' ? organizationName.trim() : '';
+  const cleanOrg = (rawOrg || prefill.organizationName || '').slice(0, 120) || null;
+
+  const rawTablesStr =
+    pokerTables !== null && pokerTables !== undefined ? String(pokerTables).trim() : '';
+  const parsedInputTables = rawTablesStr !== '' ? Number(rawTablesStr) : NaN;
+  const parsedFallbackTables = prefill.pokerTables !== '' ? Number(prefill.pokerTables) : NaN;
+  const resolvedTables =
+    Number.isFinite(parsedInputTables) && parsedInputTables >= 1
+      ? Math.min(200, Math.max(1, Math.round(parsedInputTables)))
+      : Number.isFinite(parsedFallbackTables) && parsedFallbackTables >= 1
+        ? Math.min(200, Math.max(1, Math.round(parsedFallbackTables)))
+        : null;
+
+  const isBooking = mode === 'book';
+  const matchedSlot =
+    SETUP_CALL_SLOTS.find((s) => s.key === preferredSlot) || SETUP_CALL_SLOTS[0];
+
+  return {
+    ok: true,
+    payload: {
+      action: isBooking ? 'book_setup_call' : 'request_whisper_callback',
+      phone: cleanPhone,
+      organizationName: cleanOrg,
+      city: prefill.city,
+      state: prefill.state,
+      pokerTables: resolvedTables,
+      outreachToken: prefill.outreachToken,
+      source: 'club_jaqk_sandbox_bar',
+      ...(isBooking
+        ? {
+            preferredSlot: matchedSlot.key,
+            preferredWindow: matchedSlot.label,
+          }
+        : {}),
     },
   };
 }
@@ -291,15 +357,19 @@ export default function ClubJaqkDemoSandboxBar() {
   const [showGmTour, setShowGmTour] = useState(false);
   const [copiedTrialLink, setCopiedTrialLink] = useState(false);
   const [showOwnerProposal, setShowOwnerProposal] = useState(false);
+  const [proposalMode, setProposalMode] = useState('proposal');
   const [proposalOrgName, setProposalOrgName] = useState('');
   const [proposalTables, setProposalTables] = useState('');
   const [proposalEmail, setProposalEmail] = useState('');
+  const [callbackPhone, setCallbackPhone] = useState('');
+  const [setupCallSlot, setSetupCallSlot] = useState(SETUP_CALL_SLOTS[0].key);
   const [sendingOwnerProposal, setSendingOwnerProposal] = useState(false);
   const [proposalError, setProposalError] = useState(null);
   const [proposalSent, setProposalSent] = useState(false);
   const trackedSurfacesRef = useRef(new Set());
   const mirrorEmailInputRef = useRef(null);
   const ownerProposalEmailInputRef = useRef(null);
+  const callbackPhoneInputRef = useRef(null);
   const copyTrialTimerRef = useRef(null);
 
   useEffect(() => {
@@ -390,15 +460,22 @@ export default function ClubJaqkDemoSandboxBar() {
     persistCollapsedState(nextValue);
   }, []);
 
-  const openOwnerProposalPopover = useCallback(() => {
+  const openOwnerProposalPopover = useCallback((initialMode = 'proposal') => {
+    const resolvedMode =
+      initialMode === 'callback' || initialMode === 'book' ? initialMode : 'proposal';
     const prefill = resolveOwnerProposalPrefill(prospectCtx);
+    setProposalMode(resolvedMode);
     setProposalOrgName((prev) => prev || prefill.organizationName);
     setProposalTables((prev) => prev || prefill.pokerTables);
     setProposalError(null);
     setShowGmTour(false);
     setShowOwnerProposal(true);
     setTimeout(() => {
-      ownerProposalEmailInputRef.current?.focus?.();
+      if (resolvedMode === 'proposal') {
+        ownerProposalEmailInputRef.current?.focus?.();
+      } else {
+        callbackPhoneInputRef.current?.focus?.();
+      }
     }, 30);
   }, [prospectCtx]);
 
@@ -551,6 +628,71 @@ export default function ClubJaqkDemoSandboxBar() {
       if (sendingOwnerProposal) return;
 
       const activeCtx = prospectCtx || readTabProspectContext();
+
+      if (proposalMode === 'callback' || proposalMode === 'book') {
+        const builtCall = buildSetupCallRequestPayload({
+          mode: proposalMode,
+          phone: callbackPhone,
+          preferredSlot: setupCallSlot,
+          organizationName: proposalOrgName,
+          pokerTables: proposalTables,
+          prospectCtx: activeCtx,
+        });
+        if (!builtCall.ok) {
+          setProposalError(builtCall.error || 'Valid Callback Phone Required');
+          return;
+        }
+
+        setSendingOwnerProposal(true);
+        setProposalError(null);
+        setToastMsg(null);
+
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+        try {
+          const res = await fetch(`${DEFAULT_WORLD_HUB_ORIGIN}/api/growth/capture`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(builtCall.payload),
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data?.ok === false) {
+            setProposalError(
+              data?.error || 'Could Not Submit Callback Request. Please Try Again.',
+            );
+            return;
+          }
+
+          if (builtCall.payload.organizationName || builtCall.payload.pokerTables || activeCtx) {
+            const updated = saveTabProspectContext({
+              ...(activeCtx || {}),
+              ...(builtCall.payload.organizationName
+                ? { organizationName: builtCall.payload.organizationName }
+                : {}),
+              ...(builtCall.payload.pokerTables
+                ? { pokerTables: builtCall.payload.pokerTables }
+                : {}),
+            });
+            if (updated) setProspectCtx(updated);
+          }
+
+          setCallbackPhone('');
+          setShowOwnerProposal(false);
+          setToastMsg(
+            proposalMode === 'book'
+              ? '10-Minute Setup Call Booked. Confirmation Queued For Your Phone.'
+              : '60-Second Setup Callback Requested. Stand By On Your Phone.',
+          );
+        } catch {
+          setProposalError('Network Error Requesting Setup Call. Please Try Again.');
+        } finally {
+          if (timer) clearTimeout(timer);
+          setSendingOwnerProposal(false);
+        }
+        return;
+      }
+
       const built = buildOwnerProposalRequestPayload({
         ownerEmail: proposalEmail,
         organizationName: proposalOrgName,
@@ -622,7 +764,10 @@ export default function ClubJaqkDemoSandboxBar() {
     [
       sendingOwnerProposal,
       prospectCtx,
+      proposalMode,
       proposalEmail,
+      callbackPhone,
+      setupCallSlot,
       proposalOrgName,
       proposalTables,
     ],
@@ -907,7 +1052,7 @@ export default function ClubJaqkDemoSandboxBar() {
                               </a>
                               <button
                                 type="button"
-                                onClick={openOwnerProposalPopover}
+                                onClick={() => openOwnerProposalPopover('proposal')}
                                 data-testid="jaqk-gm-tour-step-proposal"
                                 className="flex w-full min-h-[34px] items-center justify-between gap-2 rounded-lg border border-[#1054AE]/60 bg-[#1054AE]/20 px-3 py-1.5 text-xs font-bold text-[#F2F7FF] transition-colors hover:border-[#1054AE] hover:text-white"
                               >
@@ -916,7 +1061,7 @@ export default function ClubJaqkDemoSandboxBar() {
                                   <span>Send Owner Proposal</span>
                                 </span>
                                 <span className="rounded bg-slate-950/50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-200">
-                                  ROI Email
+                                  ROI Or Call
                                 </span>
                               </button>
                             </div>
@@ -1031,13 +1176,13 @@ export default function ClubJaqkDemoSandboxBar() {
                     data-testid="jaqk-owner-proposal-popover"
                     className="absolute bottom-full right-0 mb-2 w-72 sm:w-80 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
                   >
-                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                    <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
                       <div>
                         <p className="text-xs font-extrabold tracking-wide text-white">
                           Send Owner Proposal
                         </p>
                         <p className="text-[11px] font-medium text-slate-400">
-                          Custom Room ROI & 14-Day Trial Link
+                          Custom Room ROI Packet Or Live Setup Call
                         </p>
                       </div>
                       <button
@@ -1051,6 +1196,64 @@ export default function ClubJaqkDemoSandboxBar() {
                         className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
                       >
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div
+                      role="tablist"
+                      aria-label="Proposal Or Setup Call Mode"
+                      className="mb-2.5 grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={proposalMode === 'proposal'}
+                        data-testid="jaqk-proposal-mode-email"
+                        onClick={() => {
+                          setProposalMode('proposal');
+                          setProposalError(null);
+                        }}
+                        className={`min-h-[28px] rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors ${
+                          proposalMode === 'proposal'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Proposal
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={proposalMode === 'callback'}
+                        data-testid="jaqk-proposal-mode-callback"
+                        onClick={() => {
+                          setProposalMode('callback');
+                          setProposalError(null);
+                        }}
+                        className={`min-h-[28px] rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors ${
+                          proposalMode === 'callback'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        60s Call
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={proposalMode === 'book'}
+                        data-testid="jaqk-proposal-mode-book"
+                        onClick={() => {
+                          setProposalMode('book');
+                          setProposalError(null);
+                        }}
+                        className={`min-h-[28px] rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors ${
+                          proposalMode === 'book'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        10m Slot
                       </button>
                     </div>
 
@@ -1096,29 +1299,82 @@ export default function ClubJaqkDemoSandboxBar() {
                         />
                       </div>
 
-                      <div>
-                        <label
-                          htmlFor="jaqk-owner-proposal-email"
-                          className="mb-1 block text-[11px] font-bold text-slate-300"
-                        >
-                          Owner Or Partner Email
-                        </label>
-                        <input
-                          ref={ownerProposalEmailInputRef}
-                          id="jaqk-owner-proposal-email"
-                          type="email"
-                          required
-                          value={proposalEmail}
-                          onChange={(e) => {
-                            setProposalEmail(e.target.value);
-                            if (proposalError) setProposalError(null);
-                          }}
-                          placeholder="Owner Or Partner Email"
-                          aria-label="Owner Or Partner Email"
-                          data-testid="jaqk-owner-proposal-email-input"
-                          className="h-[34px] w-full rounded-lg border border-blue-400/60 bg-slate-900 px-2.5 text-xs font-medium text-white placeholder:text-slate-400 focus:border-blue-300 focus:outline-none"
-                        />
-                      </div>
+                      {proposalMode === 'proposal' ? (
+                        <div>
+                          <label
+                            htmlFor="jaqk-owner-proposal-email"
+                            className="mb-1 block text-[11px] font-bold text-slate-300"
+                          >
+                            Owner Or Partner Email
+                          </label>
+                          <input
+                            ref={ownerProposalEmailInputRef}
+                            id="jaqk-owner-proposal-email"
+                            type="email"
+                            required
+                            value={proposalEmail}
+                            onChange={(e) => {
+                              setProposalEmail(e.target.value);
+                              if (proposalError) setProposalError(null);
+                            }}
+                            placeholder="Owner Or Partner Email"
+                            aria-label="Owner Or Partner Email"
+                            data-testid="jaqk-owner-proposal-email-input"
+                            className="h-[34px] w-full rounded-lg border border-blue-400/60 bg-slate-900 px-2.5 text-xs font-medium text-white placeholder:text-slate-400 focus:border-blue-300 focus:outline-none"
+                          />
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <label
+                              htmlFor="jaqk-callback-phone"
+                              className="mb-1 block text-[11px] font-bold text-slate-300"
+                            >
+                              Direct Callback Phone
+                            </label>
+                            <input
+                              ref={callbackPhoneInputRef}
+                              id="jaqk-callback-phone"
+                              type="tel"
+                              required
+                              value={callbackPhone}
+                              onChange={(e) => {
+                                setCallbackPhone(e.target.value);
+                                if (proposalError) setProposalError(null);
+                              }}
+                              placeholder="Direct Mobile Or Desk Phone"
+                              aria-label="Direct Callback Phone"
+                              data-testid="jaqk-callback-phone-input"
+                              className="h-[34px] w-full rounded-lg border border-blue-400/60 bg-slate-900 px-2.5 text-xs font-medium text-white placeholder:text-slate-400 focus:border-blue-300 focus:outline-none"
+                            />
+                          </div>
+
+                          {proposalMode === 'book' && (
+                            <div>
+                              <label
+                                htmlFor="jaqk-setup-slot-select"
+                                className="mb-1 block text-[11px] font-bold text-slate-300"
+                              >
+                                Preferred 10-Min Setup Slot
+                              </label>
+                              <select
+                                id="jaqk-setup-slot-select"
+                                value={setupCallSlot}
+                                onChange={(e) => setSetupCallSlot(e.target.value)}
+                                aria-label="Preferred 10-Min Setup Slot"
+                                data-testid="jaqk-setup-slot-select"
+                                className="h-[34px] w-full rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-medium text-white focus:border-blue-400 focus:outline-none"
+                              >
+                                {SETUP_CALL_SLOTS.map((slot) => (
+                                  <option key={slot.key} value={slot.key}>
+                                    {slot.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                        </>
+                      )}
 
                       {proposalError && (
                         <p
@@ -1130,17 +1386,33 @@ export default function ClubJaqkDemoSandboxBar() {
                         </p>
                       )}
 
-                      <button
-                        type="submit"
-                        disabled={sendingOwnerProposal}
-                        data-testid="jaqk-submit-owner-proposal-btn"
-                        className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500 disabled:opacity-60"
-                      >
-                        <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {sendingOwnerProposal ? 'Sending Proposal...' : 'Send Proposal & ROI'}
-                        </span>
-                      </button>
+                      {proposalMode === 'proposal' ? (
+                        <button
+                          type="submit"
+                          disabled={sendingOwnerProposal}
+                          data-testid="jaqk-submit-owner-proposal-btn"
+                          className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500 disabled:opacity-60"
+                        >
+                          <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {sendingOwnerProposal ? 'Sending Proposal...' : 'Send Proposal & ROI'}
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={sendingOwnerProposal}
+                          data-testid="jaqk-submit-callback-btn"
+                          className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500 disabled:opacity-60"
+                        >
+                          <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {proposalMode === 'book'
+                              ? (sendingOwnerProposal ? 'Booking Setup Call...' : 'Book 10-Min Setup Call')
+                              : (sendingOwnerProposal ? 'Requesting Callback...' : 'Request 60-Sec Callback')}
+                          </span>
+                        </button>
+                      )}
                     </form>
                   </div>
                 )}
