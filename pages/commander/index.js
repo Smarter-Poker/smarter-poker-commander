@@ -168,8 +168,8 @@ const COMMANDER_JSON_LD = {
       }
     : {
         '@type': 'AggregateOffer',
-        lowPrice: '49',
-        highPrice: '299',
+        lowPrice: displayTierPrice('home_game').slice(1),
+        highPrice: displayTierPrice('club').slice(1),
         offerCount: 3,
         priceCurrency: 'USD',
       },
@@ -301,8 +301,8 @@ export default function CommanderLanding() {
   return (
     <>
       <SEOHead
-        title="Club Commander - Free Poker Room Management Software"
-        description="Club Commander Is Free Poker Room Management Software From Smarter Poker: Digital Waitlist, Table Tracking, Tournament Clock With Hendon Mob Export, SMS And Push Seat Alerts, Promotions, Comps And Analytics For Live Venues, Charity Events And Home Games."
+        title="Club Commander - Poker Room Management Software"
+        description="Club Commander Is Poker Room Management Software From Smarter Poker: Digital Waitlist, Table Tracking, Tournament Clock With Hendon Mob Export, SMS And Push Seat Alerts, Promotions, Comps And Analytics For Live Venues, Charity Events And Home Games."
         canonical="https://smarter.poker/commander"
         jsonLd={COMMANDER_JSON_LD}
       />
