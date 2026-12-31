@@ -180,8 +180,10 @@ export default function VenueOnboardingPage() {
   // plus readTabProspectContext() / readOutreachCookieToken() fallback & auto-matched starter blueprint.
   useEffect(() => {
     if (!router.isReady) return;
+    const qEmail = typeof router.query.email === 'string' ? router.query.email.trim() : '';
     const qPlan = typeof router.query.plan === 'string' ? router.query.plan.trim() : '';
     const prefill = resolveTrialFastTrackPrefill(router.query, readTabProspectContext());
+    const resolvedEmail = prefill.email || qEmail;
 
     setOutreachToken(prefill.outreachToken || null);
     if (prefill.venueId) setLinkedVenueId(prefill.venueId);
@@ -211,28 +213,30 @@ export default function VenueOnboardingPage() {
       }
     }
 
-    const bpSummary = matchedBp
+    const summary = matchedBp
       ? `Starter Blueprint: ${matchedBp.title} | Default Games: ${matchedBp.defaultGames.join(', ')} | Billing: ${matchedBp.billingLabel} | Call Timer: ${matchedBp.callTimeoutMinutes} Min`
       : '';
-    const planNote = qPlan ? `Interested In Plan: ${qPlan}` : '';
-    const combinedNote = [planNote, bpSummary].filter(Boolean).join(' | ');
     const formattedPhone = prefill.phone ? new AsYouType('US').input(prefill.phone) : '';
 
-    if (prefill.hasClubPrefill || prefill.hasContactPrefill || matchedBp || qPlan) {
+    if (prefill.hasClubPrefill || prefill.hasContactPrefill || resolvedEmail || matchedBp || qPlan) {
       setFormData((prev) => ({
         ...prev,
         venueName: prev.venueName || prefill.name || '',
-        email: prev.email || prefill.email || '',
+        email: prev.email || resolvedEmail || '',
         phone: prev.phone || formattedPhone || '',
         city: prev.city || prefill.city || '',
         state: prev.state || prefill.state || '',
         tableCount:
           prev.tableCount || prefill.tableCountRange || matchedBp?.tableCountRange || '',
-        notes: prev.notes || combinedNote,
+        notes: prev.notes
+          ? prev.notes
+          : qPlan
+            ? summary || `Interested In Plan: ${qPlan}`
+            : summary,
       }));
     }
 
-    if (qPlan || prefill.hasClubPrefill || prefill.hasContactPrefill || prefill.venueId) {
+    if (qPlan || resolvedEmail || prefill.hasClubPrefill || prefill.hasContactPrefill || prefill.venueId) {
       setStep('form');
     }
   }, [router.isReady, router.query]);
