@@ -621,9 +621,9 @@ export default function ClubJaqkDemoSandboxBar() {
             {prospectCtx?.mirrorRequested === true ? (
               <span
                 data-testid="jaqk-mirror-requested-pill"
-                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-200 whitespace-nowrap"
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/15 px-2.5 py-1 text-xs font-bold text-[#F2F7FF] whitespace-nowrap"
               >
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
                 <span>Custom Mirror Requested</span>
               </span>
             ) : (prospectCtx?.outreachToken || prospectCtx?.organizationName) ? (
@@ -676,9 +676,9 @@ export default function ClubJaqkDemoSandboxBar() {
                       ? `Request Custom Room Mirror For ${prospectCtx.organizationName}`
                       : 'Request Custom Room Mirror'
                   }
-                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-sky-400/60 bg-sky-500/20 px-2.5 py-1 text-xs font-bold text-sky-200 whitespace-nowrap hover:border-sky-300 hover:text-white disabled:opacity-60"
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1054AE]/50 bg-[#1054AE]/20 px-2.5 py-1 text-xs font-bold text-[#F2F7FF] whitespace-nowrap hover:border-[#1054AE] hover:text-white disabled:opacity-60"
                 >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
                   <span>
                     {requestingMirror
                       ? 'Requesting Mirror...'
