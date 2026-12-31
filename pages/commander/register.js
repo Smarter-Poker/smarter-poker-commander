@@ -47,10 +47,6 @@ import {
   buildRewardRulesPayload,
   parseRewardRules,
 } from '../../src/lib/commander/venueRewards';
-import {
-  readTabProspectContext,
-  resolveRegisterProspectPrefill,
-} from '../../src/lib/commander/clubJaqkDemoProspect';
 
 const RewardProgramCustomizer = dynamic(
   () => import('../../src/components/commander/members/RewardProgramCustomizer'),
@@ -114,6 +110,89 @@ function sanitizeReturnPath(raw) {
   if (raw.startsWith('//')) return null;
   if (!/^\/hub\/commander(\/|$|\?)/.test(raw)) return null;
   return raw;
+}
+
+const REGISTER_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
+const VALID_STATE_SET = new Set(US_STATES);
+
+function cleanRegText(val, maxLen) {
+  if (typeof val !== 'string') return '';
+  return val.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+}
+
+function readRegQueryVal(source, keys) {
+  if (!source || typeof source !== 'object') return '';
+  for (const key of keys) {
+    const raw = source[key];
+    const str = Array.isArray(raw) ? raw[0] : raw;
+    if (str !== null && str !== undefined && String(str).trim() !== '') return String(str).trim();
+  }
+  return '';
+}
+
+function readTabProspectContext() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return null;
+  try {
+    const raw = window.sessionStorage.getItem('jaqk_prospect_context');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveRegisterProspectPrefill(query = {}, tabCtx = null) {
+  const rawQueryOutreach = readRegQueryVal(query, ['outreach', 'outreachToken']);
+  const queryOutreach = REGISTER_TOKEN_RE.test(rawQueryOutreach) ? rawQueryOutreach : null;
+  const tabOutreach =
+    tabCtx?.outreachToken && REGISTER_TOKEN_RE.test(String(tabCtx.outreachToken).trim())
+      ? String(tabCtx.outreachToken).trim()
+      : null;
+  const isDifferentProspect = Boolean(
+    queryOutreach && tabOutreach && queryOutreach.toLowerCase() !== tabOutreach.toLowerCase(),
+  );
+  const fallback = isDifferentProspect ? null : tabCtx;
+  const outreachToken = queryOutreach || (!rawQueryOutreach ? tabOutreach : null);
+
+  const name =
+    cleanRegText(readRegQueryVal(query, ['org', 'organizationName']), 120)
+    || cleanRegText(fallback?.organizationName || '', 120);
+  const city =
+    cleanRegText(readRegQueryVal(query, ['city']), 80)
+    || cleanRegText(fallback?.city || '', 80);
+
+  const rawQueryState = readRegQueryVal(query, ['state']).toUpperCase();
+  const fbState = typeof fallback?.state === 'string' ? fallback.state.trim().toUpperCase() : '';
+  const state = VALID_STATE_SET.has(rawQueryState)
+    ? rawQueryState
+    : (!rawQueryState && VALID_STATE_SET.has(fbState) ? fbState : '');
+
+  const rawTables = readRegQueryVal(query, ['tables', 'pokerTables']);
+  const parsedTables = rawTables ? Number(rawTables) : NaN;
+  const fbTables = Number(fallback?.pokerTables);
+  const tables =
+    rawTables !== '' && Number.isFinite(parsedTables) && parsedTables >= 1 && parsedTables <= 300
+      ? String(Math.round(parsedTables))
+      : (!rawTables && Number.isFinite(fbTables) && fbTables >= 1 && fbTables <= 300
+        ? String(Math.round(fbTables))
+        : '');
+
+  const rawSite = cleanRegText(readRegQueryVal(query, ['website']), 300);
+  const website =
+    rawSite && !/\s|[<>]/.test(rawSite) && !/^(?:javascript|data|vbscript|file):/i.test(rawSite)
+      ? (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(rawSite)
+        ? rawSite
+        : (/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?$/i.test(rawSite) ? `https://${rawSite}` : ''))
+      : '';
+
+  return {
+    name,
+    city,
+    state,
+    tables,
+    website,
+    outreachToken,
+    hasClubPrefill: Boolean(name || city || state || tables || website),
+  };
 }
 
 export default function RegisterPage() {

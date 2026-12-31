@@ -354,23 +354,13 @@ export default function CommanderTablesPage() {
   useCommanderSync(venueId, fetchTables, { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
   useDealerRotationSignal(venueId, fetchTables);
 
-  const handlePrintOfflinePitSheet = useCallback(async () => {
+  const handlePrintOfflinePitSheet = () => {
     if (typeof pitSheetRef.current === 'function') {
       pitSheetRef.current();
       return;
     }
-    try {
-      const mod = await import('../../src/lib/commander/pitSheetSnapshot');
-      const snap = mod.loadPitSheetSnapshot(venueId);
-      if (!snap) {
-        setToast({ type: 'error', text: 'No Cached Pit Sheet Snapshot Available Yet' });
-        return;
-      }
-      mod.openPrintablePitSheet(snap, { venueName: venue?.name || '', offline: true });
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Open Printable Pit Sheet' });
-    }
-  }, [venueId, venue]);
+    runTableAction('printOfflinePitSheet', venue?.name || '');
+  };
 
   const gamesByTable = useMemo(() => new Map(
     games.filter(game => game.status !== 'closed').map(game => [game.table_id, game])

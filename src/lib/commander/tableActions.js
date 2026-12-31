@@ -130,3 +130,20 @@ export async function setTablePurpose(ctx, purpose) {
     setActionLoading(false);
   }
 }
+
+export async function printOfflinePitSheet(ctx, venueName = '') {
+  const { venueId, setToast } = ctx;
+  try {
+    const mod = await import('./pitSheetSnapshot');
+    const snap = mod.loadPitSheetSnapshot(venueId);
+    if (!snap) {
+      setToast({ type: 'error', text: 'No Cached Pit Sheet Snapshot Available Yet' });
+      return false;
+    }
+    mod.openPrintablePitSheet(snap, { venueName, offline: true });
+    return true;
+  } catch {
+    setToast({ type: 'error', text: 'Could Not Open Printable Pit Sheet' });
+    return false;
+  }
+}
