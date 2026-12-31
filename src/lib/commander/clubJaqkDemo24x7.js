@@ -19,6 +19,9 @@ import {
   PROSPECT_CONTEXT_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  JAQK_PROSPECT_EMAIL_RE,
+  normalizeProspectContactEmail,
+  extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
 } from './clubJaqkDemoProspect';
@@ -27,6 +30,9 @@ export {
   PROSPECT_CONTEXT_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  JAQK_PROSPECT_EMAIL_RE,
+  normalizeProspectContactEmail,
+  extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
 };
@@ -129,6 +135,145 @@ export async function recordJaqkOutreachDemoEngagement({
   } catch (err) {
     console.warn('[clubJaqkDemo24x7] outreach engagement bridge warning:', err?.message || err);
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Bridges a 1-click `"Request Custom Mirror"` action from Club JAQK (`venue_id = 1996`)
+ * to World Hub's canonical `POST /api/growth/capture` (`action: 'request_custom_jaqk_mirror'`)
+ * endpoint without ever writing directly to World Hub's `growth_*` schema tables,
+ * and returns a strictly PII-stripped confirmation object.
+ */
+export async function requestJaqkCustomRoomMirror({
+  outreachToken = null,
+  organizationName = null,
+  city = null,
+  state = null,
+  venueId = null,
+  venueSlug = null,
+  pokerTables = null,
+  contactEmail = null,
+  hubOrigin = process.env.WORLD_HUB_ORIGIN || process.env.NEXT_PUBLIC_WORLD_HUB_ORIGIN || DEFAULT_WORLD_HUB_ORIGIN,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 3000,
+} = {}) {
+  const cleanToken =
+    typeof outreachToken === 'string' && JAQK_OUTREACH_TOKEN_RE.test(outreachToken.trim())
+      ? outreachToken.trim()
+      : null;
+  const cleanEmail = normalizeProspectContactEmail(contactEmail);
+
+  if (!cleanToken && !cleanEmail) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Valid Outreach Token Or Work Email Is Required.',
+    };
+  }
+
+  if (typeof fetchImpl !== 'function') {
+    return {
+      ok: false,
+      status: 502,
+      error: 'Custom Mirror Capture Service Is Unavailable.',
+    };
+  }
+
+  const cleanOrg =
+    typeof organizationName === 'string' && organizationName.trim()
+      ? organizationName.trim().slice(0, 140)
+      : null;
+  const cleanCity =
+    typeof city === 'string' && city.trim() ? city.trim().slice(0, 80) : null;
+  const rawState = typeof state === 'string' ? state.trim().toUpperCase() : '';
+  const cleanState = /^[A-Z]{2}$/.test(rawState) ? rawState : null;
+  const parsedVenueId = Number(venueId);
+  const cleanVenueId =
+    Number.isInteger(parsedVenueId) && parsedVenueId > 0 ? parsedVenueId : null;
+  const cleanVenueSlug =
+    typeof venueSlug === 'string' && venueSlug.trim()
+      ? venueSlug.trim().slice(0, 120)
+      : null;
+  const parsedTables = Number(pokerTables);
+  const cleanPokerTables =
+    Number.isFinite(parsedTables) && parsedTables >= 1
+      ? Math.min(300, Math.round(parsedTables))
+      : null;
+
+  const cleanOrigin = String(hubOrigin || DEFAULT_WORLD_HUB_ORIGIN).replace(/\/+$/, '');
+  const endpoint = `${cleanOrigin}/api/growth/capture`;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer =
+    controller && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'request_custom_jaqk_mirror',
+        outreachToken: cleanToken,
+        organizationName: cleanOrg,
+        city: cleanCity,
+        state: cleanState,
+        venueId: cleanVenueId,
+        venueSlug: cleanVenueSlug,
+        pokerTables: cleanPokerTables,
+        contactEmail: cleanEmail,
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    const payload = response ? await response.json().catch(() => null) : null;
+
+    if (!response || !response.ok || !payload || payload.ok !== true) {
+      const status =
+        response && Number.isInteger(response.status) && response.status >= 400
+          ? response.status
+          : 502;
+      return {
+        ok: false,
+        status,
+        error:
+          status >= 400 && status < 500
+            ? 'Please Provide A Valid Work Email Or Outreach Link To Request Your Custom Room Mirror.'
+            : 'Could Not Submit Custom Room Mirror Request. Please Try Again.',
+      };
+    }
+
+    const mode =
+      typeof payload.mode === 'string' && payload.mode.trim()
+        ? payload.mode.trim().slice(0, 40)
+        : cleanToken
+          ? 'outreach_token'
+          : 'organic_email';
+    const resolvedOrganizationName =
+      typeof payload.organizationName === 'string' && payload.organizationName.trim()
+        ? payload.organizationName.trim().slice(0, 140)
+        : cleanOrg;
+
+    // Strictly strip any upstream PII (emails, phones, lead IDs, tokens)
+    return {
+      ok: true,
+      mirrorRequested: true,
+      mode,
+      organizationName: resolvedOrganizationName,
+    };
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] custom room mirror bridge warning:', err?.message || err);
+    return {
+      ok: false,
+      status: 502,
+      error: 'Could Not Reach Custom Mirror Provisioning Service. Please Try Again.',
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }

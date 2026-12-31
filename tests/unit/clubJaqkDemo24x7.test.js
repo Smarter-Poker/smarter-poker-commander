@@ -40,14 +40,22 @@ import {
   isClubJaqkDemoStaff,
   isClubJaqkDemoPhone,
   isSyntheticCommanderPersonName,
+  normalizeProspectContactEmail,
+  extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
   recordJaqkOutreachDemoEngagement,
+  requestJaqkCustomRoomMirror,
   purgeSyntheticClubJaqkRecords,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../src/lib/commander/clubJaqkDemo24x7';
 import {
+  extractProspectContextFromQuery as extractProspectFromClientModule,
+} from '../../src/lib/commander/clubJaqkDemoProspect';
+import {
+  extractProspectContextFromQuery as extractProspectFromSandboxBar,
+  formatShortMirrorOrgLabel,
   readTabProspectContext,
   saveTabProspectContext,
   buildUseInMyRoomHref,
@@ -941,5 +949,347 @@ describe('6. Phase 13 Outreach Attribution, Tab Isolation & In-Place Multi-Visit
     expect(afterReset.liveTournament.id).toBe(initialRunningTourneyId);
     expect(afterReset.liveTournament.currentLevel).toBe(3);
     expect(afterReset.registeringTournament.id).toBe(initialRegTourneyId);
+  });
+});
+
+describe('7. Phase 14 1-Click Custom Room Mirror & Pre-Filled Venue/Series Demo Deep-Links (#10)', () => {
+  it('extractProspectContextFromQuery sanitizes router.query, URLSearchParams, and raw query strings across all re-exports', () => {
+    expect(extractProspectContextFromQuery).toBe(extractProspectFromClientModule);
+    expect(extractProspectFromSandboxBar).toBe(extractProspectFromClientModule);
+
+    expect(extractProspectContextFromQuery(null)).toBeNull();
+    expect(extractProspectContextFromQuery({})).toBeNull();
+    expect(extractProspectContextFromQuery('?manual=1&surface=tables')).toBeNull();
+
+    const parsedString = extractProspectContextFromQuery(
+      '?org=Texas+Card+House+Austin&city=Austin&state=tx&venue=texas-card-house-austin&venueId=2104&tables=25',
+    );
+    expect(parsedString).toEqual({
+      outreachToken: null,
+      organizationName: 'Texas Card House Austin',
+      city: 'Austin',
+      state: 'TX',
+      venueId: 2104,
+      venueSlug: 'texas-card-house-austin',
+      pokerTables: 25,
+      vertical: 'poker_clubs',
+    });
+
+    const token = 'ao_0123456789abcdef0123456789ab';
+    const parsedRouterObj = extractProspectContextFromQuery({
+      org: ['Lodge Card Club', 'Ignored Second'],
+      city: 'Round Rock',
+      state: 'invalid-state',
+      venue: 'lodge-card-club',
+      venue_id: '2911',
+      tables: '999',
+      outreach: token,
+      vertical: 'charities',
+    });
+    expect(parsedRouterObj).toEqual({
+      outreachToken: token,
+      organizationName: 'Lodge Card Club',
+      city: 'Round Rock',
+      state: null,
+      venueId: 2911,
+      venueSlug: 'lodge-card-club',
+      pokerTables: 300,
+      vertical: 'charities',
+    });
+
+    // Rejects forged outreach token while preserving organic room context
+    const forgedTokenParsed = extractProspectContextFromQuery(
+      new URLSearchParams('org=Aria+Poker+Room&state=NV&outreach=not_an_ao_token'),
+    );
+    expect(forgedTokenParsed).toMatchObject({
+      outreachToken: null,
+      organizationName: 'Aria Poker Room',
+      state: 'NV',
+    });
+
+    // Persist mirrorRequested flag strictly in per-tab sessionStorage
+    const tabSession = new Map();
+    const sharedLocal = new Map();
+    const makeStore = (map) => ({
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    });
+    vi.stubGlobal('window', {
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabSession),
+    });
+    vi.stubGlobal('document', { cookie: '' });
+
+    const initialSaved = saveTabProspectContext(parsedString);
+    expect(initialSaved.mirrorRequested).toBeUndefined();
+    const afterMirror = saveTabProspectContext({ ...initialSaved, mirrorRequested: true });
+    expect(afterMirror.mirrorRequested).toBe(true);
+    expect(readTabProspectContext()).toMatchObject({
+      organizationName: 'Texas Card House Austin',
+      venueId: 2104,
+      venueSlug: 'texas-card-house-austin',
+      pokerTables: 25,
+      mirrorRequested: true,
+    });
+    expect(sharedLocal.size).toBe(0);
+    expect(formatShortMirrorOrgLabel('Texas Card House Austin', 20)).toBe('Texas Card House...');
+  });
+
+  it('requestJaqkCustomRoomMirror validates contact inputs, bridges to /api/growth/capture, and strips upstream PII', async () => {
+    expect(normalizeProspectContactEmail('  GM@TexasCardHouse.com ')).toBe('gm@texascardhouse.com');
+    expect(normalizeProspectContactEmail('demo@clubjaqk.com')).toBeNull();
+    expect(normalizeProspectContactEmail('not-an-email')).toBeNull();
+
+    // Missing both outreachToken and contactEmail fails closed with zero fetch calls
+    const neverFetch = vi.fn();
+    const missingRes = await requestJaqkCustomRoomMirror({
+      organizationName: 'Orphan Room',
+      fetchImpl: neverFetch,
+    });
+    expect(missingRes.ok).toBe(false);
+    expect(missingRes.status).toBe(400);
+    expect(neverFetch).not.toHaveBeenCalled();
+
+    // 1-click outreachToken mode with PII scrubbing check
+    const capturedCalls = [];
+    const token = 'ao_abcdef0123456789abcdef012345';
+    const outreachRes = await requestJaqkCustomRoomMirror({
+      outreachToken: token,
+      organizationName: 'Texas Card House Austin',
+      city: 'Austin',
+      state: 'tx',
+      venueId: 2104,
+      venueSlug: 'texas-card-house-austin',
+      pokerTables: 25,
+      hubOrigin: 'https://smarter.poker/',
+      fetchImpl: async (url, init) => {
+        capturedCalls.push({ url, method: init.method, body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            mirrorRequested: true,
+            mode: 'outreach_token',
+            organizationName: 'Texas Card House Austin',
+            // Simulated upstream PII that MUST NEVER leak back through Commander
+            prospectEmail: 'secret.gm@texascardhouse.com',
+            prospectPhone: '+15125550199',
+            leadId: 'secret-uuid-9999',
+            captureToken: 'secret-hmac-token',
+          }),
+        };
+      },
+    });
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0]).toEqual({
+      url: 'https://smarter.poker/api/growth/capture',
+      method: 'POST',
+      body: {
+        action: 'request_custom_jaqk_mirror',
+        outreachToken: token,
+        organizationName: 'Texas Card House Austin',
+        city: 'Austin',
+        state: 'TX',
+        venueId: 2104,
+        venueSlug: 'texas-card-house-austin',
+        pokerTables: 25,
+        contactEmail: null,
+      },
+    });
+    expect(outreachRes).toEqual({
+      ok: true,
+      mirrorRequested: true,
+      mode: 'outreach_token',
+      organizationName: 'Texas Card House Austin',
+    });
+    const serialized = JSON.stringify(outreachRes);
+    expect(serialized).not.toContain('secret.gm@texascardhouse.com');
+    expect(serialized).not.toContain('+15125550199');
+    expect(serialized).not.toContain('secret-uuid-9999');
+    expect(serialized).not.toContain('secret-hmac-token');
+  });
+
+  it('jaqk-heartbeat handles requestCustomMirror for 1-click outreachToken and organic contactEmail modes while enforcing auth & validation', async () => {
+    const hubBodies = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const parsed = JSON.parse(String(init.body || '{}'));
+        hubBodies.push({ url: String(url), body: parsed });
+        if (parsed.contactEmail === 'disposable@reject.test') {
+          return {
+            ok: false,
+            status: 400,
+            json: async () => ({ ok: false, error: 'Disposable Email Rejected' }),
+          };
+        }
+        if (parsed.organizationName === 'Upstream Down Room') {
+          return {
+            ok: false,
+            status: 503,
+            json: async () => ({ ok: false, error: 'Database Unavailable' }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            mirrorRequested: true,
+            mode: parsed.outreachToken ? 'outreach_token' : 'organic_email',
+            organizationName: parsed.organizationName || 'Verified Poker Club',
+            prospectEmail: 'private.director@room.com',
+            prospectPhone: '+17025550144',
+          }),
+        };
+      }),
+    );
+
+    // 1. Unauthenticated caller rejected with 401
+    const unauthRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      body: {
+        requestCustomMirror: true,
+        outreachToken: 'ao_0123456789abcdef0123456789ab',
+      },
+    });
+    expect(unauthRes.statusCode).toBe(401);
+
+    // 2. Real owner token is NOT a demo@clubjaqk.com session -> rejected with 401
+    const ownerRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer owner-token' },
+      body: {
+        requestCustomMirror: true,
+        outreachToken: 'ao_0123456789abcdef0123456789ab',
+      },
+    });
+    expect(ownerRes.statusCode).toBe(401);
+
+    // 3. Authenticated demo session missing both valid outreachToken and contactEmail -> 400
+    const missingContactRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: {
+        requestCustomMirror: true,
+        organizationName: 'Texas Card House Austin',
+        contactEmail: 'demo@clubjaqk.com',
+      },
+    });
+    expect(missingContactRes.statusCode).toBe(400);
+    expect(missingContactRes.body.ok).toBe(false);
+    expect(hubBodies).toHaveLength(0);
+
+    // 4. 1-click outreachToken mode succeeds with 200 and strips upstream PII
+    const token = 'ao_0123456789abcdef0123456789ab';
+    const oneClickRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: {
+        requestCustomMirror: true,
+        outreachToken: token,
+        organizationName: 'Lone Star Card House',
+        city: 'Houston',
+        state: 'TX',
+        venueId: 2104,
+        venueSlug: 'lone-star-card-house',
+        pokerTables: 18,
+      },
+    });
+    expect(oneClickRes.statusCode).toBe(200);
+    expect(oneClickRes.body).toEqual({
+      ok: true,
+      auth: 'demo-session',
+      mirrorRequested: true,
+      mode: 'outreach_token',
+      organizationName: 'Lone Star Card House',
+    });
+    expect(JSON.stringify(oneClickRes.body)).not.toContain('private.director@room.com');
+    expect(JSON.stringify(oneClickRes.body)).not.toContain('+17025550144');
+
+    // 5. Organic /venues/* or /poker-series/* mode with signed x-staff-session + contactEmail succeeds with 200
+    const ensured = await ensureClubJaqkDemoAccount(harness.client());
+    const demoStaffSession = signStaffSession({
+      id: ensured.staff.id,
+      user_id: DEMO_USER.id,
+      venue_id: JAQK_VENUE_ID,
+      role: 'manager',
+      email: JAQK_DEMO_EMAIL,
+      display_name: JAQK_DEMO_DISPLAY_NAME,
+      is_demo: true,
+    });
+    const organicRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { 'x-staff-session': JSON.stringify(demoStaffSession) },
+      body: {
+        requestCustomMirror: true,
+        organizationName: 'Texas Card House Austin',
+        city: 'Austin',
+        state: 'TX',
+        venueSlug: 'texas-card-house-austin',
+        pokerTables: 25,
+        contactEmail: 'Director@TexasCardHouse.com',
+      },
+    });
+    expect(organicRes.statusCode).toBe(200);
+    expect(organicRes.body).toEqual({
+      ok: true,
+      auth: 'demo-session',
+      mirrorRequested: true,
+      mode: 'organic_email',
+      organizationName: 'Texas Card House Austin',
+    });
+    expect(hubBodies[1].body).toMatchObject({
+      action: 'request_custom_jaqk_mirror',
+      outreachToken: null,
+      organizationName: 'Texas Card House Austin',
+      contactEmail: 'director@texascardhouse.com',
+    });
+
+    // 6. Upstream 400 maps to 400, upstream 5xx maps to 502 with Title Case errors
+    const badUpstream400 = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: {
+        requestCustomMirror: true,
+        organizationName: 'Reject Test Room',
+        contactEmail: 'disposable@reject.test',
+      },
+    });
+    expect(badUpstream400.statusCode).toBe(400);
+
+    const badUpstream502 = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: {
+        requestCustomMirror: true,
+        organizationName: 'Upstream Down Room',
+        contactEmail: 'gm@upstreamdown.com',
+      },
+    });
+    expect(badUpstream502.statusCode).toBe(502);
+  });
+
+  it('enforces ClubJaqkDemoSandboxBar & pages/commander/demo.js static source contracts for 1-click mirror & query hydration', () => {
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).toContain('data-testid="jaqk-request-mirror-btn"');
+    expect(barSrc).toContain('data-testid="jaqk-mirror-requested-pill"');
+    expect(barSrc).toContain('data-testid="jaqk-mirror-email-input"');
+    expect(barSrc).toContain('Custom Mirror Requested');
+    expect(barSrc).toContain('requestCustomMirror: true');
+    expect(barSrc).not.toMatch(/role\s*=\s*["']dialog["']/i);
+    expect(barSrc).not.toContain('clubJaqkDemo24x7');
+    expect(/\p{Extended_Pictographic}/u.test(barSrc)).toBe(false);
+
+    const demoSrc = read('pages/commander/demo.js');
+    expect(demoSrc).toContain('extractProspectContextFromQuery');
+    expect(demoSrc).not.toContain('clubJaqkDemo24x7');
+    // Immediate pre-launch sessionStorage persistence occurs BEFORE /api/commander/demo/jaqk-launch fetch
+    expect(demoSrc.indexOf('saveTabProspectContext(')).toBeLessThan(
+      demoSrc.indexOf("fetch('/api/commander/demo/jaqk-launch'"),
+    );
   });
 });
