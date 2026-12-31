@@ -24,6 +24,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { transformSync } from 'esbuild';
 import { harness, call, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { signStaffSession, clearCommanderStaffCacheForTests } from '../../src/lib/commander/auth';
 import { signPhoneProof } from '../../src/lib/commander/phoneProof';
@@ -62,13 +63,56 @@ import {
   buildSelfServeTrialRegisterHref,
   resolveRegisterProspectPrefill,
 } from '../../src/lib/commander/clubJaqkDemoProspect';
-import {
-  extractProspectContextFromQuery as extractProspectFromSandboxBar,
+import * as clubJaqkDemoProspectMod from '../../src/lib/commander/clubJaqkDemoProspect';
+import * as sandboxBarMod from '../../src/components/commander/demo/ClubJaqkDemoSandboxBar';
+import * as safeRedirectPathMod from '../../src/lib/commander/safeRedirectPath';
+
+const {
+  extractProspectContextFromQuery: extractProspectFromSandboxBar,
   formatShortMirrorOrgLabel,
   readTabProspectContext,
   saveTabProspectContext,
   buildUseInMyRoomHref,
-} from '../../src/components/commander/demo/ClubJaqkDemoSandboxBar';
+  buildAbsoluteSelfServeTrialUrl,
+  copySelfServeTrialLinkToClipboard,
+} = sandboxBarMod;
+
+function loadDemoPageExports() {
+  const src = readFileSync(join(process.cwd(), 'pages/commander/demo.js'), 'utf8');
+  const { code } = transformSync(src, { loader: 'jsx', format: 'cjs' });
+  const mod = { exports: {} };
+  const customRequire = (id) => {
+    if (id.endsWith('/clubJaqkDemoProspect')) return clubJaqkDemoProspectMod;
+    if (id.endsWith('/ClubJaqkDemoSandboxBar')) return sandboxBarMod;
+    if (id.endsWith('/safeRedirectPath')) return safeRedirectPathMod;
+    if (id.endsWith('/staffSession')) return { completeCommanderLogin: vi.fn(async () => true) };
+    if (id.endsWith('/SEOHead')) return { default: () => null };
+    if (id === 'react') {
+      return {
+        default: { createElement: () => null },
+        createElement: () => null,
+        useState: (v) => [typeof v === 'function' ? v() : v, () => {}],
+        useEffect: () => {},
+        useCallback: (fn) => fn,
+        useRef: (v) => ({ current: v }),
+      };
+    }
+    if (id === 'next/router') return { useRouter: () => ({ query: {}, isReady: true }) };
+    if (id === 'next/link') return { default: () => null };
+    if (id === 'lucide-react') return new Proxy({}, { get: () => () => null });
+    throw new Error(`Unexpected require in demo.js test loader: ${id}`);
+  };
+  const fn = new Function('exports', 'require', 'module', code);
+  fn(mod.exports, customRequire, mod);
+  return mod.exports;
+}
+
+const {
+  resolveDemoSurfaceTarget,
+  extractDemoQueryProspect,
+  resolveBrowserQueryProspect,
+  mergeDemoProspectPrefill,
+} = loadDemoPageExports();
 
 const ROOT = process.cwd();
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -139,7 +183,10 @@ beforeAll(async () => {
 
   routes.checkSubscription = (await import('../../pages/api/check-subscription')).default;
   routes.jaqkStatus = (await import('../../pages/api/demo/jaqk-status')).default;
-  routes.jaqkLaunch = (await import('../../pages/api/demo/jaqk-launch')).default;
+  const jaqkLaunchMod = await import('../../pages/api/demo/jaqk-launch');
+  routes.jaqkLaunch = jaqkLaunchMod.default;
+  routes.extractOutreachTokenFromLaunchRequest =
+    jaqkLaunchMod.extractOutreachTokenFromLaunchRequest;
   routes.jaqkHeartbeat = (await import('../../pages/api/demo/jaqk-heartbeat')).default;
   routes.pinSetup = (await import('../../pages/api/admin/pin-setup')).default;
   routes. pinVerifyMod = await import('../../pages/api/admin/pin-verify');
@@ -1688,5 +1735,283 @@ describe('8. Phase 15 60-Second GM Tour, Self-Serve 14-Day Trial Fast-Track & Cl
     });
     expect(resilientRes.statusCode).toBe(200);
     expect(resilientRes.body.success).toBe(true);
+  });
+});
+
+describe('9. Phase 16 Cookie Attribution Hydration & 1-Click GM Trial Link Share', () => {
+  it('extractOutreachTokenFromLaunchRequest resolves body token first, falls back to sp_jaqk_outreach cookie, rejects invalid tokens, and returns zero PII', async () => {
+    const bodyToken = 'ao_1111222233334444555566667777';
+    const cookieToken = 'ao_88889999aaaabbbbccccddddeeee';
+
+    // 1. Body token takes precedence when present and valid
+    expect(
+      routes.extractOutreachTokenFromLaunchRequest({
+        body: { outreachToken: `  ${bodyToken}  ` },
+        headers: { cookie: `sp_jaqk_outreach=${cookieToken}` },
+      }),
+    ).toBe(bodyToken);
+
+    // 2. Falls back to sp_jaqk_outreach cookie (plain & URI-encoded) when body token is empty or absent
+    expect(
+      routes.extractOutreachTokenFromLaunchRequest({
+        body: { outreachToken: '' },
+        headers: { cookie: `theme=dark; sp_jaqk_outreach=${cookieToken}; foo=bar` },
+      }),
+    ).toBe(cookieToken);
+    expect(
+      routes.extractOutreachTokenFromLaunchRequest({
+        headers: { cookie: `sp_jaqk_outreach=${encodeURIComponent(cookieToken)}` },
+      }),
+    ).toBe(cookieToken);
+
+    // 3. Rejects invalid body token, forged cookie token, and malformed URI encoding
+    expect(
+      routes.extractOutreachTokenFromLaunchRequest({
+        body: { outreachToken: 'forged_body_token' },
+        headers: { cookie: `sp_jaqk_outreach=${cookieToken}` },
+      }),
+    ).toBe('');
+    expect(
+      routes.extractOutreachTokenFromLaunchRequest({
+        body: {},
+        headers: { cookie: 'sp_jaqk_outreach=not_a_valid_ao_token' },
+      }),
+    ).toBe('');
+    expect(
+      routes.extractOutreachTokenFromLaunchRequest({
+        body: {},
+        headers: { cookie: 'sp_jaqk_outreach=%E0%A4%A' },
+      }),
+    ).toBe('');
+    expect(routes.extractOutreachTokenFromLaunchRequest(null)).toBe('');
+
+    // 4. POST /api/demo/jaqk-launch uses sp_jaqk_outreach cookie fallback, attaches outreachToken to prospectPrefill, and strips all PII
+    const hubCalls = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const parsedBody = JSON.parse(String(init.body || '{}'));
+        hubCalls.push({ url: String(url), body: parsedBody });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            isFirstDemoLaunch: true,
+            surfacesExplored: ['tournaments'],
+            prefill: {
+              organizationName: ' Alamo City Poker Club ',
+              city: 'San Antonio',
+              state: 'tx',
+              venueId: 2455,
+              venueSlug: 'alamo-city-poker-club',
+              pokerTables: 22,
+              vertical: 'poker_clubs',
+              prospectEmail: 'owner.secret@alamocitypoker.com',
+              prospectPhone: '+12105550199',
+              contactEmail: 'gm.secret@alamocitypoker.com',
+            },
+          }),
+        };
+      }),
+    );
+
+    const cookieLaunchRes = await call(routes.jaqkLaunch, {
+      method: 'POST',
+      headers: { cookie: `other_cookie=1; sp_jaqk_outreach=${cookieToken}` },
+      body: { surface: '/commander/tournaments' },
+    });
+    expect(cookieLaunchRes.statusCode).toBe(200);
+    expect(hubCalls).toHaveLength(1);
+    expect(hubCalls[0]).toEqual({
+      url: 'https://smarter.poker/api/growth/capture',
+      body: {
+        action: 'record_demo_engagement',
+        outreachToken: cookieToken,
+        surface: 'tournaments',
+      },
+    });
+    expect(cookieLaunchRes.body.prospectPrefill).toEqual({
+      outreachToken: cookieToken,
+      organizationName: 'Alamo City Poker Club',
+      city: 'San Antonio',
+      state: 'TX',
+      venueId: 2455,
+      venueSlug: 'alamo-city-poker-club',
+      pokerTables: 22,
+      vertical: 'poker_clubs',
+    });
+    const serialized = JSON.stringify(cookieLaunchRes.body);
+    expect(serialized).not.toContain('owner.secret@alamocitypoker.com');
+    expect(serialized).not.toContain('gm.secret@alamocitypoker.com');
+    expect(serialized).not.toContain('2105550199');
+
+    // 5. Even when upstream engagement prefill is unavailable, prospectPrefill still attaches { outreachToken } with zero PII
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 503,
+        json: async () => ({ ok: false }),
+      })),
+    );
+    const fallbackTokenOnlyRes = await call(routes.jaqkLaunch, {
+      method: 'POST',
+      headers: { cookie: `sp_jaqk_outreach=${cookieToken}` },
+      body: { surface: '/commander/dashboard' },
+    });
+    expect(fallbackTokenOnlyRes.statusCode).toBe(200);
+    expect(fallbackTokenOnlyRes.body.prospectPrefill).toEqual({
+      outreachToken: cookieToken,
+    });
+
+    // 6. Invalid cookie yields prospectPrefill: null and zero upstream calls
+    const spyNoCall = vi.fn();
+    vi.stubGlobal('fetch', spyNoCall);
+    const invalidCookieRes = await call(routes.jaqkLaunch, {
+      method: 'POST',
+      headers: { cookie: 'sp_jaqk_outreach=invalid_cookie_val' },
+      body: { surface: '/commander/dashboard' },
+    });
+    expect(invalidCookieRes.statusCode).toBe(200);
+    expect(invalidCookieRes.body.prospectPrefill).toBeNull();
+    expect(spyNoCall).not.toHaveBeenCalled();
+  });
+
+  it('hydrates sp_jaqk_outreach cookie + server prospectPrefill on /commander/demo when email gateways strip URL query params', () => {
+    const token = 'ao_abcdef0123456789abcdef012345';
+    const tabSession = new Map();
+    const sharedLocal = new Map();
+    const makeStore = (map) => ({
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    });
+
+    vi.stubGlobal('window', {
+      location: { search: '' },
+      localStorage: makeStore(sharedLocal),
+      sessionStorage: makeStore(tabSession),
+    });
+    vi.stubGlobal('document', {
+      cookie: `sp_consent=1; sp_jaqk_outreach=${token}`,
+    });
+
+    // 1. resolveBrowserQueryProspect & extractDemoQueryProspect pick up Domain=.smarter.poker sp_jaqk_outreach cookie when router.query is empty
+    expect(resolveDemoSurfaceTarget('tables')).toBe('/commander/tables');
+    expect(extractDemoQueryProspect({}, document.cookie)).toMatchObject({
+      outreachToken: token,
+    });
+    const queryFromCookieOnly = resolveBrowserQueryProspect({}, document.cookie);
+    expect(queryFromCookieOnly).toEqual({
+      outreachToken: token,
+      organizationName: null,
+      city: null,
+      state: null,
+      venueId: null,
+      venueSlug: null,
+      pokerTables: null,
+      vertical: 'poker_clubs',
+    });
+
+    // 2. Pre-launch tab persistence stores cookie token immediately
+    const preLaunch = mergeDemoProspectPrefill(queryFromCookieOnly, null, null);
+    const savedPreLaunch = saveTabProspectContext(preLaunch);
+    expect(savedPreLaunch).toMatchObject({ outreachToken: token });
+
+    // 3. Server prospectPrefill merges all missing fields (including non-default vertical) BEFORE redirect
+    const mergedAfterLaunch = mergeDemoProspectPrefill(
+      queryFromCookieOnly,
+      savedPreLaunch,
+      {
+        outreachToken: token,
+        organizationName: 'Great Lakes Charity Poker',
+        city: 'Detroit',
+        state: 'MI',
+        venueId: 2881,
+        venueSlug: 'great-lakes-charity-poker',
+        pokerTables: 16,
+        vertical: 'charities',
+      },
+      { initialSurfaceKey: 'waitlist' },
+    );
+    const savedFinal = saveTabProspectContext(mergedAfterLaunch);
+    expect(savedFinal).toEqual({
+      outreachToken: token,
+      organizationName: 'Great Lakes Charity Poker',
+      city: 'Detroit',
+      state: 'MI',
+      venueId: 2881,
+      venueSlug: 'great-lakes-charity-poker',
+      pokerTables: 16,
+      vertical: 'charities',
+      exploredSurfaces: ['waitlist'],
+    });
+    expect(readTabProspectContext()).toEqual(savedFinal);
+
+    // 4. Static source contract in pages/commander/demo.js guarantees document.cookie is passed and prospectPrefill hydrates BEFORE completeCommanderLogin
+    const demoSrc = read('pages/commander/demo.js');
+    expect(demoSrc).toContain("typeof document !== 'undefined' ? document.cookie : null");
+    expect(demoSrc).toContain('resolveBrowserQueryProspect(router.query, cookieStr)');
+    expect(demoSrc).toContain('mergeDemoProspectPrefill(');
+    const serverMergeIdx = demoSrc.indexOf('data?.prospectPrefill');
+    const loginCompleteIdx = demoSrc.indexOf('await completeCommanderLogin(');
+    expect(serverMergeIdx).toBeGreaterThan(-1);
+    expect(serverMergeIdx).toBeLessThan(loginCompleteIdx);
+    expect(demoSrc).not.toMatch(/[\u2013\u2014]/);
+  });
+
+  it('copies pre-filled 14-day self-serve trial URL via jaqk-copy-trial-link-btn inside jaqk-gm-guided-tour', async () => {
+    const token = 'ao_0123456789abcdef0123456789ab';
+    expect(buildAbsoluteSelfServeTrialUrl(null)).toBe(
+      'https://smarter.poker/commander/register?tier=club',
+    );
+
+    const prospectCtx = {
+      venueId: 2104,
+      organizationName: 'Lone Star Card House',
+      city: 'Houston',
+      state: 'tx',
+      pokerTables: 18,
+      outreachToken: token,
+    };
+    const expectedUrl =
+      'https://smarter.poker/commander/register?tier=club&venue_id=2104&org=Lone+Star+Card+House&city=Houston&state=TX&tables=18&outreach=ao_0123456789abcdef0123456789ab';
+    expect(buildAbsoluteSelfServeTrialUrl(prospectCtx)).toBe(expectedUrl);
+
+    const writeTextSpy = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', {
+      clipboard: { writeText: writeTextSpy },
+    });
+
+    const copiedUrl = await copySelfServeTrialLinkToClipboard(prospectCtx);
+    expect(copiedUrl).toBe(expectedUrl);
+    expect(writeTextSpy).toHaveBeenCalledTimes(1);
+    expect(writeTextSpy).toHaveBeenCalledWith(expectedUrl);
+
+    // Rejects cleanly when Clipboard API is unavailable
+    vi.stubGlobal('navigator', {});
+    await expect(copySelfServeTrialLinkToClipboard(prospectCtx)).rejects.toThrow(
+      'Clipboard API Unavailable',
+    );
+
+    // Verify Guided Tour strip DOM structure, accessibility attributes, 2.5s feedback state, and #SMARTERDESIGN compliance
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).toContain('data-testid="jaqk-copy-trial-link-btn"');
+    expect(barSrc).toContain('aria-label="Copy Pre-Filled Trial Link For Room Owner"');
+    expect(barSrc).toContain("'Copied Trial Link' : 'Copy Trial Link'");
+    expect(barSrc).toContain('2500');
+    expect(barSrc).not.toMatch(/\bsky-/);
+    expect(barSrc).not.toMatch(/[\u2013\u2014]/);
+
+    // Ensure jaqk-copy-trial-link-btn sits alongside jaqk-launch-self-serve-trial-link inside jaqk-gm-guided-tour
+    const tourIdx = barSrc.indexOf('data-testid="jaqk-gm-guided-tour"');
+    const trialLinkIdx = barSrc.indexOf('data-testid="jaqk-launch-self-serve-trial-link"');
+    const copyBtnIdx = barSrc.indexOf('data-testid="jaqk-copy-trial-link-btn"');
+    const useInRoomIdx = barSrc.indexOf('data-testid="jaqk-use-in-my-room-link"');
+    expect(tourIdx).toBeGreaterThan(-1);
+    expect(trialLinkIdx).toBeGreaterThan(tourIdx);
+    expect(copyBtnIdx).toBeGreaterThan(trialLinkIdx);
+    expect(useInRoomIdx).toBeGreaterThan(copyBtnIdx);
   });
 });
