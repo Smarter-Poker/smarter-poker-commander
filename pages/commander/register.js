@@ -47,6 +47,10 @@ import {
   buildRewardRulesPayload,
   parseRewardRules,
 } from '../../src/lib/commander/venueRewards';
+import {
+  readTabProspectContext,
+  resolveRegisterProspectPrefill,
+} from '../../src/lib/commander/clubJaqkDemoProspect';
 
 const RewardProgramCustomizer = dynamic(
   () => import('../../src/components/commander/members/RewardProgramCustomizer'),
@@ -136,6 +140,8 @@ function Registration({ router }) {
   const isHomeGameFlow = lockedTier === 'home_game';
   const [linkedVenueId, setLinkedVenueId] = useState(null);
   const [linkedVenueMeta, setLinkedVenueMeta] = useState(null);
+  const [outreachToken, setOutreachToken] = useState(null);
+  const userEditedClubFieldsRef = useRef(new Set());
 
   const [step, setStep] = useState(1);
   const formCardRef = useRef(null);
@@ -190,6 +196,27 @@ function Registration({ router }) {
     defaultTheme: 'dark',
   });
 
+  // Hydrate cold-outreach / demo query-param defaults (?org=, ?city=, ?state=, ?tables=, ?website=, ?outreach=)
+  // and readTabProspectContext() fallback when !invited without clobbering fetched DB venue data.
+  useEffect(() => {
+    if (!router.isReady) return;
+    if (invited) {
+      setOutreachToken(null);
+      return;
+    }
+    const prefill = resolveRegisterProspectPrefill(router.query, readTabProspectContext());
+    setOutreachToken(prefill.outreachToken || null);
+    if (!prefill.hasClubPrefill) return;
+    setClubInfo((prev) => ({
+      ...prev,
+      name: prev.name || prefill.name || '',
+      city: prev.city || prefill.city || '',
+      state: prev.state || prefill.state || '',
+      website: prev.website || prefill.website || '',
+      tables: prev.tables || prefill.tables || '',
+    }));
+  }, [router.isReady, invited, router.query]);
+
   // Pre-fill existing Poker Near Me listing when arriving via ?venue_id=<id>
   // Uses same-origin /api/commander/venues/:id (zero cross-origin CORS dependency).
   useEffect(() => {
@@ -226,16 +253,20 @@ function Registration({ router }) {
             return;
           }
           const normalizedState = found.state ? String(found.state).trim().toUpperCase() : '';
+          const pickDbField = (field, dbVal, prevVal) => {
+            if (userEditedClubFieldsRef.current.has(field) && prevVal) return prevVal;
+            return dbVal || prevVal || '';
+          };
           setClubInfo((prev) => ({
             ...prev,
-            name: prev.name || found.name || '',
-            address: prev.address || found.address || '',
-            city: prev.city || found.city || '',
-            state: prev.state || normalizedState,
-            zip: prev.zip || found.zip || found.zip_code || '',
-            phone: prev.phone || found.phone || '',
-            website: prev.website || found.website || '',
-            tables: prev.tables || (found.poker_tables ? String(found.poker_tables) : ''),
+            name: pickDbField('name', found.name, prev.name),
+            address: pickDbField('address', found.address, prev.address),
+            city: pickDbField('city', found.city, prev.city),
+            state: pickDbField('state', normalizedState, prev.state),
+            zip: pickDbField('zip', found.zip || found.zip_code, prev.zip),
+            phone: pickDbField('phone', found.phone, prev.phone),
+            website: pickDbField('website', found.website, prev.website),
+            tables: pickDbField('tables', found.poker_tables ? String(found.poker_tables) : '', prev.tables),
           }));
         }
       } catch {
@@ -495,11 +526,13 @@ function Registration({ router }) {
     }
 
     const address = streetNumber && route ? `${streetNumber} ${route}` : place.name || '';
+    ['address', 'city', 'state', 'zip'].forEach((k) => userEditedClubFieldsRef.current.add(k));
     setClubInfo((prev) => ({ ...prev, address, city, state, zip }));
   };
 
   const handleClubInfoChange = (e) => {
     const { name, value } = e.target;
+    userEditedClubFieldsRef.current.add(name);
     if (name === 'phone') {
       setClubInfo((prev) => ({ ...prev, [name]: new AsYouType('US').input(value) }));
     } else {
@@ -780,6 +813,10 @@ function Registration({ router }) {
         return;
       }
 
+      const resolvedOutreachToken = !invited
+        ? (outreachToken || resolveRegisterProspectPrefill(router.query, readTabProspectContext()).outreachToken)
+        : null;
+
       const res = await fetch('/api/commander/create-subscription', {
         method: 'POST',
         headers: {
@@ -789,6 +826,7 @@ function Registration({ router }) {
         body: JSON.stringify({
           venue_id: linkedVenueId || null,
           ...(invited ? { organizer, termsAccepted: agreedToTerms } : {}),
+          ...(resolvedOutreachToken ? { outreachToken: resolvedOutreachToken } : {}),
           clubInfo: {
             ...clubInfo,
             email: invited ? null : ownerEmail,
@@ -1296,6 +1334,7 @@ function Registration({ router }) {
                           variant="secondary"
                           size="sm"
                           onClick={() => {
+                            userEditedClubFieldsRef.current.clear();
                             setLinkedVenueId(null);
                             setLinkedVenueMeta(null);
                             setClubInfo((prev) => ({
@@ -1353,7 +1392,10 @@ function Registration({ router }) {
                 <PhotonAutocomplete
                   onPlaceSelected={handlePlaceSelected}
                   defaultValue={clubInfo.address || clubInfo.city}
-                  onChange={(e) => setClubInfo((prev) => ({ ...prev, address: e.target.value }))}
+                  onChange={(e) => {
+                    userEditedClubFieldsRef.current.add('address');
+                    setClubInfo((prev) => ({ ...prev, address: e.target.value }));
+                  }}
                   placeholder="Start Typing Your Address Or City..."
                   className={inputClass}
                   style={{ position: 'relative', width: '100%', zIndex: 20 }}

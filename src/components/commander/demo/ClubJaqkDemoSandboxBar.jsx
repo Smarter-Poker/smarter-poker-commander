@@ -35,166 +35,43 @@ import {
 import { readStaffSession, currentAccessToken } from '../../../lib/commander/staffSession';
 import {
   PROSPECT_CONTEXT_SESSION_KEY,
+  GM_TOUR_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  JAQK_GM_TOUR_STEPS,
   normalizeProspectContactEmail,
   extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
+  readOutreachCookieToken,
+  sanitizeProspectContext,
+  readTabProspectContext,
+  saveTabProspectContext,
+  readTabGmTourProgress,
+  markTabGmTourStepVisited,
+  buildSelfServeTrialRegisterHref,
 } from '../../../lib/commander/clubJaqkDemoProspect';
 
 export {
   PROSPECT_CONTEXT_SESSION_KEY,
+  GM_TOUR_SESSION_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  JAQK_GM_TOUR_STEPS,
   extractProspectContextFromQuery,
+  readOutreachCookieToken,
+  sanitizeProspectContext,
+  readTabProspectContext,
+  saveTabProspectContext,
+  readTabGmTourProgress,
+  markTabGmTourStepVisited,
+  buildSelfServeTrialRegisterHref,
 };
 
 export const JAQK_VENUE_ID = 1996;
 export const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
 export const JAQK_OWNER_EMAIL = 'daniel@bekavactrading.com';
 export const COLLAPSED_STORAGE_KEY = 'jaqk_demo_bar_collapsed';
-
-export function readOutreachCookieToken(cookieSource = null) {
-  const rawCookie =
-    typeof cookieSource === 'string'
-      ? cookieSource
-      : typeof document !== 'undefined' && typeof document.cookie === 'string'
-        ? document.cookie
-        : '';
-  if (!rawCookie) return '';
-  const parts = rawCookie.split(';');
-  for (const part of parts) {
-    const eqIdx = part.indexOf('=');
-    if (eqIdx < 0) continue;
-    const name = part.slice(0, eqIdx).trim();
-    if (name !== JAQK_OUTREACH_COOKIE_NAME) continue;
-    let val = part.slice(eqIdx + 1).trim();
-    try {
-      val = decodeURIComponent(val);
-    } catch {
-      /* keep raw value */
-    }
-    if (JAQK_OUTREACH_TOKEN_RE.test(val)) {
-      return val;
-    }
-  }
-  return '';
-}
-
-export function sanitizeProspectContext(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const rawToken = typeof raw.outreachToken === 'string' ? raw.outreachToken.trim() : '';
-  const outreachToken = JAQK_OUTREACH_TOKEN_RE.test(rawToken) ? rawToken : null;
-  const organizationName =
-    typeof raw.organizationName === 'string' && raw.organizationName.trim()
-      ? raw.organizationName.trim().slice(0, 140)
-      : null;
-  const city =
-    typeof raw.city === 'string' && raw.city.trim() ? raw.city.trim().slice(0, 80) : null;
-  const rawState = typeof raw.state === 'string' ? raw.state.trim().toUpperCase() : '';
-  const state = /^[A-Z]{2}$/.test(rawState) ? rawState : null;
-  const rawVenueId = Number(raw.venueId);
-  const venueId = Number.isInteger(rawVenueId) && rawVenueId > 0 ? rawVenueId : null;
-  const venueSlug =
-    typeof raw.venueSlug === 'string' && raw.venueSlug.trim()
-      ? raw.venueSlug.trim().slice(0, 120)
-      : null;
-  const rawTables = Number(raw.pokerTables);
-  const pokerTables =
-    Number.isFinite(rawTables) && rawTables >= 1 ? Math.min(300, Math.round(rawTables)) : null;
-  const vertical =
-    typeof raw.vertical === 'string' && raw.vertical.trim()
-      ? raw.vertical.trim().slice(0, 40)
-      : 'poker_clubs';
-  const exploredSurfaces = Array.isArray(raw.exploredSurfaces)
-    ? mergeExploredDemoSurfaces(raw.exploredSurfaces, null, 12)
-    : [];
-  const mirrorRequested = raw.mirrorRequested === true;
-
-  if (
-    !outreachToken
-    && !organizationName
-    && !city
-    && !state
-    && !venueId
-    && !venueSlug
-    && !pokerTables
-  ) {
-    return null;
-  }
-
-  return {
-    outreachToken,
-    organizationName,
-    city,
-    state,
-    venueId,
-    venueSlug,
-    pokerTables,
-    vertical,
-    exploredSurfaces,
-    ...(mirrorRequested ? { mirrorRequested: true } : {}),
-  };
-}
-
-/**
- * Reads tab-isolated prospect context strictly from `window.sessionStorage`
- * (`jaqk_prospect_context`), falling back ONLY to the `sp_jaqk_outreach` cookie
- * when present on that browser's redirect. Never reads or writes `localStorage`.
- */
-export function readTabProspectContext() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const rawJson = window.sessionStorage?.getItem(PROSPECT_CONTEXT_SESSION_KEY);
-    if (rawJson) {
-      const parsed = JSON.parse(rawJson);
-      const clean = sanitizeProspectContext(parsed);
-      if (clean) return clean;
-    }
-  } catch {
-    /* ignore restricted sessionStorage or malformed payload */
-  }
-
-  const cookieToken = readOutreachCookieToken();
-  if (cookieToken) {
-    return sanitizeProspectContext({ outreachToken: cookieToken });
-  }
-  return null;
-}
-
-/**
- * Persists tab-isolated prospect context strictly into `window.sessionStorage`
- * (`jaqk_prospect_context`) with zero `localStorage` or cross-visitor bleed.
- */
-export function saveTabProspectContext(ctx) {
-  const existing = typeof window !== 'undefined' ? readTabProspectContext() : null;
-  const incomingToken =
-    typeof ctx?.outreachToken === 'string' && JAQK_OUTREACH_TOKEN_RE.test(ctx.outreachToken.trim())
-      ? ctx.outreachToken.trim()
-      : null;
-  const isDifferentProspect =
-    Boolean(incomingToken && existing?.outreachToken && incomingToken !== existing.outreachToken);
-  const base = isDifferentProspect ? {} : existing || {};
-  const merged = sanitizeProspectContext({
-    ...base,
-    ...(ctx && typeof ctx === 'object' ? ctx : {}),
-    exploredSurfaces: mergeExploredDemoSurfaces(
-      [...(Array.isArray(base.exploredSurfaces) ? base.exploredSurfaces : []), ...(Array.isArray(ctx?.exploredSurfaces) ? ctx.exploredSurfaces : [])],
-      null,
-      12,
-    ),
-  });
-
-  if (typeof window !== 'undefined' && merged) {
-    try {
-      window.sessionStorage?.setItem(PROSPECT_CONTEXT_SESSION_KEY, JSON.stringify(merged));
-    } catch {
-      /* ignore sessionStorage quota/restriction */
-    }
-  }
-  return merged;
-}
 
 /**
  * Builds the 1-click pre-filled World Hub onboarding URL for `"Use In My Room"`.
@@ -303,12 +180,20 @@ export default function ClubJaqkDemoSandboxBar() {
   const [mirrorEmail, setMirrorEmail] = useState('');
   const [toastMsg, setToastMsg] = useState(null);
   const [prospectCtx, setProspectCtx] = useState(null);
+  const [gmTourProgress, setGmTourProgress] = useState(() => ({
+    visited: [],
+    completedCount: 0,
+    totalSteps: 3,
+    allExplored: false,
+  }));
+  const [showGmTour, setShowGmTour] = useState(false);
   const trackedSurfacesRef = useRef(new Set());
   const mirrorEmailInputRef = useRef(null);
 
   const syncVisibility = useCallback(() => {
     setVisible(evaluateDemoBarVisibility(router.pathname));
     setProspectCtx(readTabProspectContext());
+    setGmTourProgress(readTabGmTourProgress());
   }, [router.pathname]);
 
   useEffect(() => {
@@ -323,6 +208,12 @@ export default function ClubJaqkDemoSandboxBar() {
       window.removeEventListener('commander:staff-session-refreshed', onRefresh);
     };
   }, [router.pathname, router.asPath, syncVisibility]);
+
+  // Automatically mark 60-Second GM Tour steps visited when hitting Waitlist Desk, Tournaments, or Displays/Lobby TV
+  useEffect(() => {
+    if (!visible) return;
+    setGmTourProgress(markTabGmTourStepVisited(router.pathname));
+  }, [visible, router.pathname, router.asPath]);
 
   // Lightweight once-per-surface fire-and-forget surface exploration telemetry (#5b)
   useEffect(() => {
@@ -371,16 +262,23 @@ export default function ClubJaqkDemoSandboxBar() {
   }, [visible, router.pathname, router.asPath]);
 
   const toggleCollapsed = useCallback((nextValue) => {
+    if (nextValue) {
+      setShowGmTour(false);
+    }
     setCollapsed(nextValue);
     persistCollapsedState(nextValue);
   }, []);
 
-  // Allow pressing Escape to close the inline email prompt or collapse the dock
+  // Allow pressing Escape to close popovers, inline email prompt, or collapse the dock
   useEffect(() => {
     if (!visible || collapsed) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== 'Escape') return;
       if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
+        return;
+      }
+      if (showGmTour) {
+        setShowGmTour(false);
         return;
       }
       if (showInlineMirrorEmail) {
@@ -391,7 +289,7 @@ export default function ClubJaqkDemoSandboxBar() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, collapsed, showInlineMirrorEmail, toggleCollapsed]);
+  }, [visible, collapsed, showGmTour, showInlineMirrorEmail, toggleCollapsed]);
 
   const submitCustomMirrorRequest = useCallback(
     async (explicitEmail = null) => {
@@ -523,6 +421,8 @@ export default function ClubJaqkDemoSandboxBar() {
 
   if (!visible) return null;
 
+  const selfServeTrialHref = buildSelfServeTrialRegisterHref(prospectCtx);
+
   if (collapsed) {
     return (
       <div
@@ -605,8 +505,110 @@ export default function ClubJaqkDemoSandboxBar() {
             })}
           </nav>
 
-          {/* Right Reset + Custom Mirror + CTA + Labeled Collapse Button */}
+          {/* Right GM Tour + Reset + Custom Mirror + Self-Serve Trial + CTA + Labeled Collapse Button */}
           <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+            <div
+              data-testid="jaqk-gm-guided-tour"
+              className="relative inline-flex shrink-0 items-center"
+            >
+              <button
+                type="button"
+                data-testid="jaqk-gm-tour-toggle"
+                onClick={() => setShowGmTour((prev) => !prev)}
+                aria-expanded={showGmTour}
+                aria-label="Toggle 60-Second GM Tour Checklist"
+                title="60-Second GM Tour Checklist"
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors ${
+                  gmTourProgress.allExplored
+                    ? 'border-[#1054AE] bg-[#1054AE]/25 text-[#F2F7FF]'
+                    : 'border-blue-500/50 bg-slate-900 text-blue-200 hover:border-blue-400 hover:text-white'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                <span>{`GM Tour ${gmTourProgress.completedCount}/${gmTourProgress.totalSteps}`}</span>
+              </button>
+
+              {showGmTour && (
+                <div
+                  data-testid="jaqk-gm-tour-popover"
+                  className="absolute bottom-full right-0 mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                    <div>
+                      <p className="text-xs font-extrabold tracking-wide text-white">
+                        60-Second GM Tour
+                      </p>
+                      <p className="text-[11px] font-medium text-slate-400">
+                        {`${gmTourProgress.completedCount} Of ${gmTourProgress.totalSteps} Surfaces Explored`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowGmTour(false)}
+                      aria-label="Close GM Tour Checklist"
+                      title="Close GM Tour"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {JAQK_GM_TOUR_STEPS.map((step, idx) => {
+                      if (step.isCta) {
+                        return (
+                          <a
+                            key={step.key}
+                            href={selfServeTrialHref}
+                            onClick={() => setShowGmTour(false)}
+                            data-testid="jaqk-gm-tour-step-trial"
+                            className="mt-2 flex min-h-[36px] items-center justify-between gap-2 rounded-lg border border-blue-400/60 bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>{step.label}</span>
+                            </span>
+                            <span className="rounded bg-slate-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-100">
+                              14-Day Trial
+                            </span>
+                          </a>
+                        );
+                      }
+
+                      const isVisited = gmTourProgress.visited.includes(step.key);
+                      return (
+                        <Link
+                          key={step.key}
+                          href={step.path}
+                          onClick={() => setShowGmTour(false)}
+                          data-testid={`jaqk-gm-tour-step-${step.key}`}
+                          className={`flex min-h-[34px] items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                            isVisited
+                              ? 'border-[#1054AE]/60 bg-[#1054AE]/15 text-[#F2F7FF]'
+                              : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-blue-500/50 hover:text-white'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            {isVisited ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                            ) : (
+                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-600 text-[10px] font-bold text-slate-300">
+                                {idx + 1}
+                              </span>
+                            )}
+                            <span>{step.label}</span>
+                          </span>
+                          <span className="text-[11px] font-medium text-blue-300">
+                            {isVisited ? 'Visited' : 'Open'}
+                          </span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={handleResetFloor}
@@ -689,6 +691,19 @@ export default function ClubJaqkDemoSandboxBar() {
                 </button>
               )
             ) : null}
+
+            <a
+              href={buildSelfServeTrialRegisterHref(prospectCtx)}
+              title={
+                prospectCtx?.organizationName
+                  ? `Start 14-Day Free Trial For ${prospectCtx.organizationName}`
+                  : 'Start 14-Day Free Trial'
+              }
+              data-testid="jaqk-launch-self-serve-trial-link"
+              className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-blue-400/60 bg-blue-600 px-2.5 py-1 text-xs font-bold text-white whitespace-nowrap hover:bg-blue-500"
+            >
+              <span>Start Free Trial</span>
+            </a>
 
             <a
               href={buildUseInMyRoomHref(prospectCtx)}

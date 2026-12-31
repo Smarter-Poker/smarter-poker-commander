@@ -30,7 +30,11 @@ import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
 import { ensureVenueSocialPage } from '../../src/lib/commander/clubAccountLink';
 import { invalidateCommanderStaffCache } from '../../src/lib/commander/auth';
 import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
-import { isClubJaqkDemoEmail } from '../../src/lib/commander/clubJaqkDemo24x7';
+import {
+  isClubJaqkDemoEmail,
+  JAQK_OUTREACH_TOKEN_RE,
+  notifyWorldHubCommanderTrialProvisioned,
+} from '../../src/lib/commander/clubJaqkDemo24x7';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -1268,6 +1272,18 @@ export default async function handler(req, res) {
         subscriptionStatus: subscriptionData?.status || 'trialing',
         pastDueSince: subscriptionData?.updated_at || null,
       });
+
+      const rawOutreachToken = typeof req.body?.outreachToken === 'string'
+        ? req.body.outreachToken.trim()
+        : '';
+      if (rawOutreachToken && JAQK_OUTREACH_TOKEN_RE.test(rawOutreachToken)) {
+        await notifyWorldHubCommanderTrialProvisioned({
+          outreachToken: rawOutreachToken,
+          venueId,
+          organizationName: typeof clubInfo.name === 'string' ? clubInfo.name.trim() : null,
+          tier,
+        }).catch(() => null);
+      }
 
       // ─── Done ────────────────────────────────────────────────────────
       return res.status(200).json({
