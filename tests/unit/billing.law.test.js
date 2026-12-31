@@ -72,6 +72,9 @@ describe('no card is ever taken by Commander', () => {
     expect(create).toMatch(/const initialTrialEndsAt = !freePlan && /);
     expect(create).toMatch(/const initialStatus = freePlan\s+\? 'active'/);
     expect(create).toMatch(/if \(!freePlan\) try \{\s+const checkout = await callBilling/);
+    // A home is never published as a poker room, invited or not.
+    expect(create).toMatch(/tier === 'home_game' \? \{ is_suppressed: true \}/);
+    expect(create).toMatch(/if \(tier !== 'home_game'\) \{\s+try \{\s+const socialRes/);
     // Nothing can open a payment for it later either.
     expect(read('pages/api/billing/index.js')).toMatch(/const PLANS = \['charity', 'club'\];/);
     expect(read('pages/api/setup-stripe-products.js')).not.toMatch(/tier: 'home_game'/);

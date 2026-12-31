@@ -734,7 +734,9 @@ export default async function handler(req, res) {
           poker_tables: parseInt(clubInfo.tables) || null,
           games_offered: clubInfo.gamesOffered,
           venue_type: resolvedVenueType,
-          ...(invited && tier === 'home_game' ? { is_suppressed: true } : {}),
+          // A home is never a public room: its games are listed by their own group,
+          // without an address or a phone number.
+          ...(tier === 'home_game' ? { is_suppressed: true } : {}),
           is_active: true,
           is_claimed: true,
           claimed_by: userId,
@@ -1204,7 +1206,7 @@ export default async function handler(req, res) {
 
       // ─── 6. Social Hub page (best-effort) ────────────────────────────
       let provisionedSocialPage = null;
-      if (!(invited && tier === 'home_game')) {
+      if (tier !== 'home_game') {
         try {
           const socialRes = await ensureVenueSocialPage(getSupabase(), {
             venueId,
