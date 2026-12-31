@@ -1006,7 +1006,14 @@ export async function notifyWorldHubTrialStarted({
   const surfaceKey = resolveJaqkDemoSurfaceKey(surface, 'trial_started') || 'trial_started';
   const cleanOrg = scrubPiiFromOrgName(organizationName);
   const cleanOrigin = String(hubOrigin || DEFAULT_WORLD_HUB_ORIGIN).replace(/\/+$/, '');
-  const endpoint = `${cleanOrigin}/api/growth/capture`;
+  const browserOrigin =
+    typeof window !== 'undefined' && typeof window?.location?.origin === 'string'
+      ? window.location.origin.replace(/\/+$/, '')
+      : '';
+  const isCrossOriginBrowser = Boolean(browserOrigin && browserOrigin !== cleanOrigin);
+  const endpoint = isCrossOriginBrowser
+    ? '/api/commander/demo/jaqk-heartbeat'
+    : `${cleanOrigin}/api/growth/capture`;
 
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer =

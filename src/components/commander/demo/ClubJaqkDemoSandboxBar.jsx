@@ -648,11 +648,17 @@ export default function ClubJaqkDemoSandboxBar() {
         setToastMsg(null);
 
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
         try {
-          const res = await fetch(`${DEFAULT_WORLD_HUB_ORIGIN}/api/growth/capture`, {
+          const token = await currentAccessToken();
+          const staff = readStaffSession();
+          const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+          if (token) headers.Authorization = `Bearer ${token}`;
+          if (staff) headers['x-staff-session'] = JSON.stringify(staff);
+
+          const res = await fetch('/api/commander/demo/jaqk-heartbeat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers,
             body: JSON.stringify(builtCall.payload),
             ...(ctrl ? { signal: ctrl.signal } : {}),
           });

@@ -26,6 +26,7 @@ import {
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   normalizeProspectContactEmail,
+  normalizeProspectCallbackPhone,
   resolveJaqkDemoSurfaceKey,
   recordJaqkOutreachDemoEngagement,
   requestJaqkCustomRoomMirror,
@@ -216,6 +217,146 @@ export async function dispatchJaqkOwnerProposalToHub({
   }
 }
 
+/**
+ * Bridges a 1-click 60-Second Whisper Callback (`request_whisper_callback`) or
+ * 10-Minute Setup Call Booking (`book_setup_call`) from Club JAQK (`venue_id = 1996`)
+ * on `commander.smarter.poker` server-to-server to World Hub's canonical
+ * `POST /api/growth/capture` endpoint (avoiding cross-origin browser CORS preflight
+ * failures while enforcing demo session auth, `sp_jaqk_outreach` cookie fallback,
+ * and strict PII scrubbing).
+ */
+export async function dispatchJaqkSetupCallToHub({
+  mode = 'callback',
+  outreachToken = null,
+  organizationName = null,
+  city = null,
+  state = null,
+  pokerTables = null,
+  phone = null,
+  preferredSlot = null,
+  preferredWindow = null,
+  isSyntheticProbe = false,
+  req = null,
+  headers = null,
+  cookieHeader = null,
+  hubOrigin = process.env.WORLD_HUB_ORIGIN
+    || process.env.NEXT_PUBLIC_WORLD_HUB_ORIGIN
+    || DEFAULT_WORLD_HUB_ORIGIN,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 3500,
+} = {}) {
+  const cleanPhone = normalizeProspectCallbackPhone(phone);
+  if (!cleanPhone) {
+    return {
+      ok: false,
+      error: 'Valid Callback Phone Required',
+    };
+  }
+
+  const isBooking = mode === 'book' || mode === 'book_setup_call';
+  const cleanSlot = isBooking
+    ? sanitizeProposalText(preferredSlot, 120) || 'today_afternoon'
+    : null;
+  const cleanWindow = isBooking ? sanitizeProposalText(preferredWindow, 120) : null;
+
+  if (typeof fetchImpl !== 'function') {
+    return {
+      ok: false,
+      error: 'Could Not Submit Setup Call Request. Please Try Again.',
+    };
+  }
+
+  const effectiveReq = req || (headers ? { headers } : null);
+  const cleanOutreachToken = extractOwnerProposalOutreachToken(
+    outreachToken,
+    effectiveReq,
+    cookieHeader,
+  );
+  const cleanOrg = sanitizeProposalText(organizationName, 120) || 'Poker Club Prospect';
+  const cleanCity = sanitizeProposalText(city, 80);
+  const rawState = typeof state === 'string' ? state.trim().toUpperCase() : '';
+  const cleanState = /^[A-Z]{2}$/.test(rawState) ? rawState : null;
+
+  const hasTablesInput =
+    pokerTables !== null && pokerTables !== undefined && String(pokerTables).trim() !== '';
+  const parsedTables = hasTablesInput ? Number(pokerTables) : NaN;
+  const cleanPokerTables =
+    Number.isFinite(parsedTables) && parsedTables >= 1
+      ? Math.min(200, Math.max(1, Math.round(parsedTables)))
+      : null;
+
+  const cleanOrigin = String(hubOrigin || DEFAULT_WORLD_HUB_ORIGIN).replace(/\/+$/, '');
+  const endpoint = `${cleanOrigin}/api/growth/capture`;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer =
+    controller && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        action: isBooking ? 'book_setup_call' : 'request_whisper_callback',
+        outreachToken: cleanOutreachToken,
+        organizationName: cleanOrg,
+        city: cleanCity,
+        state: cleanState,
+        pokerTables: cleanPokerTables,
+        phone: cleanPhone,
+        source: 'club_jaqk_sandbox_bar',
+        isSyntheticProbe: Boolean(isSyntheticProbe),
+        ...(isBooking
+          ? {
+              preferredSlot: cleanSlot,
+              ...(cleanWindow ? { preferredWindow: cleanWindow } : {}),
+            }
+          : {}),
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    const payload = response ? await response.json().catch(() => null) : null;
+    if (!response || !response.ok || !payload || payload.ok === false) {
+      return {
+        ok: false,
+        error:
+          (typeof payload?.error === 'string' && payload.error.trim().slice(0, 140))
+          || 'Could Not Submit Setup Call Request. Please Try Again.',
+      };
+    }
+
+    // Strictly scrub all PII: never echo phoneE164, phone, emails, or internal lead IDs
+    if (isBooking) {
+      return {
+        ok: true,
+        bookingConfirmed: payload.bookingConfirmed !== false,
+        preferredSlot:
+          sanitizeProposalText(payload.preferredSlot, 120) || cleanSlot,
+      };
+    }
+
+    return {
+      ok: true,
+      callbackQueued: payload.callbackQueued !== false,
+      bridgeInitiated: Boolean(payload.bridgeInitiated),
+    };
+  } catch (err) {
+    console.warn('[demo/jaqk-heartbeat] setup call bridge warning:', err?.message || err);
+    return {
+      ok: false,
+      error: 'Could Not Submit Setup Call Request. Please Try Again.',
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -252,6 +393,12 @@ export default async function handler(req, res) {
     const forceReset = Boolean(req.body?.forceReset);
     const requestCustomMirror = Boolean(req.body?.requestCustomMirror);
     const sendOwnerProposal = req.body?.sendOwnerProposal === true;
+    const requestWhisperCallback =
+      req.body?.requestWhisperCallback === true
+      || req.body?.action === 'request_whisper_callback';
+    const bookSetupCall =
+      req.body?.bookSetupCall === true || req.body?.action === 'book_setup_call';
+    const isSetupCallRequest = requestWhisperCallback || bookSetupCall;
     const rawTrackSurface =
       typeof req.body?.trackSurface === 'string' && req.body.trackSurface.trim()
         ? req.body.trackSurface.trim()
@@ -263,31 +410,63 @@ export default async function handler(req, res) {
     const outreachToken = rawBodyOutreachToken
       ? rawBodyOutreachToken
       : extractOwnerProposalOutreachToken('', req) || '';
+    const isPublicTrialStartedPing =
+      req.body?.action === 'record_demo_engagement'
+      && resolveJaqkDemoSurfaceKey(rawTrackSurface, null) === 'trial_started'
+      && JAQK_OUTREACH_TOKEN_RE.test(outreachToken)
+      && !forceReset
+      && !requestCustomMirror
+      && !sendOwnerProposal
+      && !isSetupCallRequest;
     const isSurfaceTrackOnly =
       Boolean(rawTrackSurface)
       && !forceReset
       && !requestCustomMirror
       && !sendOwnerProposal
+      && !isSetupCallRequest
       && !isInternalScheduler;
 
-    if (!isInternalScheduler || requestCustomMirror || sendOwnerProposal) {
+    if (isPublicTrialStartedPing) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+      const ip = trustedClientAddress(req);
+      const rl = checkMemoryRateLimit(`jaqk-trial-started:${ip}`, 10, 60000);
+      if (!rl.allowed) {
+        return res.status(429).json({
+          error: 'Too Many Trial Attribution Requests. Please Wait A Moment.',
+        });
+      }
+      await recordJaqkOutreachDemoEngagement({
+        outreachToken,
+        surface: 'trial_started',
+      });
+      return res.status(200).json({
+        ok: true,
+        surface: 'trial_started',
+      });
+    }
+
+    if (!isInternalScheduler || requestCustomMirror || sendOwnerProposal || isSetupCallRequest) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
 
       const ip = trustedClientAddress(req);
       const rl = sendOwnerProposal
         ? checkMemoryRateLimit(`jaqk-proposal:${ip}`, 10, 60000)
-        : requestCustomMirror
-          ? checkMemoryRateLimit(`jaqk-mirror:${ip}`, 10, 60000)
-          : isSurfaceTrackOnly
-            ? checkMemoryRateLimit(`jaqk-surface:${ip}`, 30, 60000)
-            : checkMemoryRateLimit(`jaqk-heartbeat:${ip}`, 6, 60000);
+        : isSetupCallRequest
+          ? checkMemoryRateLimit(`jaqk-setup-call:${ip}`, 10, 60000)
+          : requestCustomMirror
+            ? checkMemoryRateLimit(`jaqk-mirror:${ip}`, 10, 60000)
+            : isSurfaceTrackOnly
+              ? checkMemoryRateLimit(`jaqk-surface:${ip}`, 30, 60000)
+              : checkMemoryRateLimit(`jaqk-heartbeat:${ip}`, 6, 60000);
       if (!rl.allowed) {
         return res.status(429).json({
           error: sendOwnerProposal
             ? 'Too Many Owner Proposal Requests. Please Wait A Moment And Try Again.'
-            : requestCustomMirror
-              ? 'Too Many Custom Mirror Requests. Please Wait A Moment And Try Again.'
-              : 'Sample Floor Was Just Reset. Please Wait A Moment Before Resetting Again.',
+            : isSetupCallRequest
+              ? 'Too Many Setup Call Requests. Please Wait A Moment And Try Again.'
+              : requestCustomMirror
+                ? 'Too Many Custom Mirror Requests. Please Wait A Moment And Try Again.'
+                : 'Sample Floor Was Just Reset. Please Wait A Moment Before Resetting Again.',
         });
       }
 
@@ -307,6 +486,50 @@ export default async function handler(req, res) {
       if (!authorizedDemoUser) {
         return res.status(401).json({ error: 'Authentication Required' });
       }
+    }
+
+    if (isSetupCallRequest) {
+      const rawPhone =
+        req.body?.phone ?? req.body?.prospectPhone ?? req.body?.phoneE164;
+      const cleanPhone = normalizeProspectCallbackPhone(rawPhone);
+      if (!cleanPhone) {
+        return res.status(400).json({ ok: false, error: 'Valid Callback Phone Required' });
+      }
+
+      const setupCallRes = await dispatchJaqkSetupCallToHub({
+        mode: bookSetupCall ? 'book' : 'callback',
+        outreachToken,
+        organizationName: req.body?.organizationName,
+        city: req.body?.city,
+        state: req.body?.state,
+        pokerTables: req.body?.pokerTables,
+        phone: cleanPhone,
+        preferredSlot: req.body?.preferredSlot,
+        preferredWindow: req.body?.preferredWindow,
+        isSyntheticProbe: Boolean(req.body?.isSyntheticProbe),
+        req,
+      });
+
+      if (!setupCallRes?.ok) {
+        return res.status(502).json({
+          ok: false,
+          error: setupCallRes?.error || 'Could Not Submit Setup Call Request. Please Try Again.',
+        });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        auth: 'demo-session',
+        ...(bookSetupCall
+          ? {
+              bookingConfirmed: Boolean(setupCallRes.bookingConfirmed),
+              preferredSlot: setupCallRes.preferredSlot || null,
+            }
+          : {
+              callbackQueued: Boolean(setupCallRes.callbackQueued),
+              bridgeInitiated: Boolean(setupCallRes.bridgeInitiated),
+            }),
+      });
     }
 
     if (sendOwnerProposal) {

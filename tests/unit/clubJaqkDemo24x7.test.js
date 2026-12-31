@@ -2792,4 +2792,189 @@ describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 
     expect(combinedJson).not.toContain('daniel@bekavactrading.com');
     expect(combinedJson).not.toContain('3125550199');
   });
+
+  it('bridges request_whisper_callback, book_setup_call, and cross-origin browser trial_started pings same-origin via /api/demo/jaqk-heartbeat with zero CORS preflight or PII leakage', async () => {
+    const barSrc = read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+    expect(barSrc).not.toContain('`${DEFAULT_WORLD_HUB_ORIGIN}/api/growth/capture`');
+    expect(barSrc).not.toMatch(/fetch\(\s*['"`]https:\/\/smarter\.poker\/api\//);
+
+    const cookieToken = 'ao_abcdef0123456789abcdef012345';
+
+    // 1. Cross-origin browser on commander.smarter.poker routes notifyWorldHubTrialStarted same-origin
+    vi.stubGlobal('window', {
+      location: { origin: 'https://commander.smarter.poker' },
+    });
+    const browserTrialCalls = [];
+    const browserTrialRes = await notifyWorldHubTrialStarted({
+      outreachToken: cookieToken,
+      organizationName: 'Alamo Card Club',
+      fetchImpl: async (url, init) => {
+        browserTrialCalls.push({ url: String(url), body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, surface: 'trial_started' }),
+        };
+      },
+    });
+    expect(browserTrialRes).toEqual({ ok: true, surface: 'trial_started' });
+    expect(browserTrialCalls).toEqual([
+      {
+        url: '/api/commander/demo/jaqk-heartbeat',
+        body: {
+          action: 'record_demo_engagement',
+          outreachToken: cookieToken,
+          surface: 'trial_started',
+          organizationName: 'Alamo Card Club',
+        },
+      },
+    ]);
+
+    const hubCaptured = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const parsed = JSON.parse(String(init.body || '{}'));
+        hubCaptured.push({ url: String(url), body: parsed });
+        if (parsed.action === 'book_setup_call') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              bookingConfirmed: true,
+              preferredSlot: parsed.preferredSlot,
+              phoneE164: '+15125552910',
+              email: 'daniel@bekavactrading.com',
+            }),
+          };
+        }
+        if (parsed.action === 'request_whisper_callback') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              callbackQueued: true,
+              bridgeInitiated: true,
+              phoneE164: '+17135552840',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            surfacesExplored: ['trial_started'],
+          }),
+        };
+      }),
+    );
+
+    // 2. Public trial_started ping from /commander/register works without demo@clubjaqk.com bearer when ao_ token is valid
+    const publicTrialPing = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      body: {
+        action: 'record_demo_engagement',
+        outreachToken: cookieToken,
+        surface: 'trial_started',
+      },
+    });
+    expect(publicTrialPing.statusCode).toBe(200);
+    expect(publicTrialPing.body).toEqual({ ok: true, surface: 'trial_started' });
+
+    // Invalid token without demo auth still fails closed with 401
+    const badPublicPing = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      body: {
+        action: 'record_demo_engagement',
+        outreachToken: 'not_an_ao_token',
+        surface: 'trial_started',
+      },
+    });
+    expect(badPublicPing.statusCode).toBe(401);
+
+    // 3. Setup call booking & whisper callback require demo session auth
+    const unauthBook = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      body: {
+        action: 'book_setup_call',
+        phone: '+15125552910',
+        preferredSlot: 'tomorrow_morning',
+      },
+    });
+    expect(unauthBook.statusCode).toBe(401);
+
+    // Quarantined 555-900-xxxx demo phone rejected with 400
+    const demoPhoneRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: {
+        action: 'request_whisper_callback',
+        phone: '+15559001005',
+      },
+    });
+    expect(demoPhoneRes.statusCode).toBe(400);
+
+    // Authenticated book_setup_call via cookie fallback
+    const bookRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer demo-token',
+        cookie: `sp_jaqk_outreach=${cookieToken}`,
+      },
+      body: {
+        action: 'book_setup_call',
+        phone: '(512) 555-2910',
+        organizationName: 'Alamo Card Club',
+        city: 'San Antonio',
+        state: 'TX',
+        pokerTables: 16,
+        preferredSlot: 'tomorrow_morning',
+        preferredWindow: 'Tomorrow Morning (10:00 AM - 12:00 PM)',
+      },
+    });
+    expect(bookRes.statusCode).toBe(200);
+    expect(bookRes.body).toEqual({
+      ok: true,
+      auth: 'demo-session',
+      bookingConfirmed: true,
+      preferredSlot: 'tomorrow_morning',
+    });
+
+    // Authenticated request_whisper_callback
+    const cbRes = await call(routes.jaqkHeartbeat, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer demo-token',
+        cookie: `sp_jaqk_outreach=${cookieToken}`,
+      },
+      body: {
+        requestWhisperCallback: true,
+        prospectPhone: '(713) 555-2840',
+        organizationName: 'Lone Star Card House',
+        city: 'Houston',
+        state: 'TX',
+        pokerTables: 18,
+      },
+    });
+    expect(cbRes.statusCode).toBe(200);
+    expect(cbRes.body).toEqual({
+      ok: true,
+      auth: 'demo-session',
+      callbackQueued: true,
+      bridgeInitiated: true,
+    });
+
+    const scrubbedOut = JSON.stringify({ book: bookRes.body, cb: cbRes.body });
+    expect(scrubbedOut).not.toContain('5125552910');
+    expect(scrubbedOut).not.toContain('7135552840');
+    expect(scrubbedOut).not.toContain('daniel@bekavactrading.com');
+    expect(hubCaptured.map((c) => c.body.action)).toEqual([
+      'record_demo_engagement',
+      'book_setup_call',
+      'request_whisper_callback',
+    ]);
+  });
 });
