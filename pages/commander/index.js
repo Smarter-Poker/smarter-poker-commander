@@ -18,7 +18,7 @@ import {
   Users, Clock, Trophy, Monitor, Check, Play, ArrowRight, Zap, Shield,
   BarChart3, Bell, Gift, Home, X, DollarSign, Layout,
 } from 'lucide-react';
-import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE, displayTierPrice, displayTierTrialTagline } from '../../src/lib/commander/tierConfig';
+import { TIERS, COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE, displayTierPrice, displayTierTrialTagline } from '../../src/lib/commander/tierConfig';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -39,7 +39,7 @@ const PRICING = [
     tier: 'home_game',
     name: 'Home Game',
     price: displayTierPrice('home_game'),
-    period: COMMANDER_FREE_MODE ? '' : '/Month',
+    period: '',
     description: 'Perfect For Home Games & Small Private Events',
     features: [
       'Up To 5 Tables',
@@ -159,7 +159,7 @@ const COMMANDER_JSON_LD = {
   operatingSystem: 'Web, iOS, Android, macOS, Windows',
   description: COMMANDER_FREE_MODE
     ? 'Free poker room management software for live venues, charity events and home games: digital waitlist, table tracking, tournament clock with Hendon Mob export, SMS and push seat alerts, promotions, comps and analytics.'
-    : 'Poker room management software for live venues, charity events and home games: digital waitlist, table tracking, tournament clock with Hendon Mob export, SMS and push seat alerts, promotions, comps and analytics. Start your first month for $1.',
+    : 'Poker room management software for live venues, charity events and home games: digital waitlist, table tracking, tournament clock with Hendon Mob export, SMS and push seat alerts, promotions, comps and analytics. Free for home games; rooms start their first month for $1.',
   offers: COMMANDER_FREE_MODE
     ? {
         '@type': 'Offer',
@@ -168,7 +168,7 @@ const COMMANDER_JSON_LD = {
       }
     : {
         '@type': 'AggregateOffer',
-        lowPrice: displayTierPrice('home_game').slice(1),
+        lowPrice: String(TIERS.home_game.price),
         highPrice: displayTierPrice('club').slice(1),
         offerCount: 3,
         priceCurrency: 'USD',

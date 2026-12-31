@@ -3,8 +3,8 @@
  * (owners only; Settings carries the role gate and PIN lock). Stripe Checkout
  * and Stripe's billing page return to /commander/settings?billing=...
  * Payment is taken by Stripe; this panel never sees a card.
- * Prices come from tierConfig: Home Game $1 a month for 3 months then $29,
- * Charity $199 and Club $299 a month, first month $1.
+ * Prices come from tierConfig: Home Game free; Charity $199 and Club $299 a
+ * month, first month $1.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -71,7 +71,7 @@ export default function PlanBillingPanel() {
       const data = apiData(body);
       if (typeof data.status !== 'string') throw new Error('Billing Could Not Be Loaded');
       setState(data);
-      setChoice((c) => c || data.tier);
+      setChoice((c) => c || (data.is_free ? '' : data.tier));
       syncLocalSubscriptionTier(data);
     } catch (err) {
       if (err?.name === 'AbortError' || !isCurrent()) return;
@@ -196,6 +196,7 @@ export default function PlanBillingPanel() {
                     </>
                   )}
                 </div>
+                {state.is_free && <p className="text-2xl font-bold text-[#F2F7FF]">Free</p>}
                 {paid && (
                   <div className="text-right">
                     <p className="text-2xl font-bold text-[#F2F7FF]">{money(state.monthly_price)}<span className="text-sm text-[#9FB3C8]">/Month</span></p>
@@ -225,14 +226,14 @@ export default function PlanBillingPanel() {
             {!paid && (
               <div className="bg-[#132A42] border border-[#445E77] rounded-xl p-4 space-y-4">
                 <div>
-                  <h3 className="text-base font-semibold text-[#F2F7FF]">Start Your Plan</h3>
+                  <h3 className="text-base font-semibold text-[#F2F7FF]">{state.is_free ? 'Upgrade Your Plan' : 'Start Your Plan'}</h3>
                   <p className="text-sm text-[#BDD0E2] mt-1">
                     {state.first_month_available
-                      ? `Start For ${money(state.first_month_price)}. After The Opening Offer, The Monthly Price Below. Cancel Anytime.`
+                      ? `Start For ${money(state.first_month_price)}. After The First Month, The Monthly Price Below. Cancel Anytime.`
                       : 'Choose A Plan. Billed Monthly. Cancel Anytime.'}
                   </p>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Plans">
+                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Plans">
                   {asArray(state.plans).map((p) => (
                     <button key={p.tier} type="button" role="radio" aria-checked={choice === p.tier} onClick={() => setChoice(p.tier)}
                       className={`text-left rounded-xl p-4 border transition-colors ${choice === p.tier ? 'border-[#1054AE] bg-[#0C55C0]/20' : 'border-[#445E77] bg-[#040D18]'}`}>
@@ -241,7 +242,7 @@ export default function PlanBillingPanel() {
                         {choice === p.tier && <Check className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
                       </div>
                       <div className="mt-2 text-xl font-bold text-[#F2F7FF]">{money(p.price)}<span className="text-xs text-[#9FB3C8]">/Month</span></div>
-                      {state.first_month_available && <div className="text-xs text-[#F2F7FF] mt-1">{p.intro_months > 1 ? `First ${p.intro_months} Months ${money(state.first_month_price)} A Month` : `First Month ${money(state.first_month_price)}`}</div>}
+                      {state.first_month_available && <div className="text-xs text-[#F2F7FF] mt-1">{`First Month ${money(state.first_month_price)}`}</div>}
                     </button>
                   ))}
                 </div>

@@ -289,8 +289,8 @@ describe('Wave 2A Pre-Launch Root-Cause Regression Laws', () => {
     expect(protectedCashier.allowed).toBe(true);
     expect(protectedCashier.protectedShiftContinuity).toBe(true);
 
-    // H-04: canonical tier pricing ($29 / $199 / $299)
-    expect(TIERS.home_game.price).toBe(29);
+    // H-04: canonical tier pricing (home games free / $199 / $299)
+    expect(TIERS.home_game.price).toBe(0);
     expect(TIERS.charity.price).toBe(199);
     expect(TIERS.club.price).toBe(299);
 

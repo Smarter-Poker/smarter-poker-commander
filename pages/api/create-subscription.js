@@ -16,7 +16,7 @@ import {
 export function buildInitialVenueThemeConfig(rawTheme) {
   return normalizeVenueThemeConfig({ default_theme: normalizeThemeChoice(rawTheme) });
 }
-import { COMMANDER_FREE_MODE, TIERS, evaluateSubscriptionLiveShiftAccess } from '../../src/lib/commander/tierConfig';
+import { COMMANDER_FREE_MODE, TIERS, tierIsFree, evaluateSubscriptionLiveShiftAccess } from '../../src/lib/commander/tierConfig';
 export { evaluateSubscriptionLiveShiftAccess };
 
 export const OPERATOR_DPA_VERSION = '2026-12-25';
@@ -58,12 +58,6 @@ const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SEC
 // 2026-07-25 audit fix: single trial-length constant - UI copy promises a
 // 14-day trial but this file previously hardcoded 30 days in three places.
 const TRIAL_DAYS = 14;
-
-// A new home game host pays, then lands on the listing they came to make.
-const HOME_GAME_RETURN = {
-  success_url: 'https://smarter.poker/hub/commander/home-games/create?from=club_commander',
-  cancel_url: 'https://smarter.poker/hub/commander/home-games',
-};
 
 const TIER_PRICES = {
   home_game: {
@@ -809,7 +803,9 @@ export default async function handler(req, res) {
         TIER_PRICES[tier].priceId &&
         !['price_home_game', 'price_charity', 'price_club'].includes(TIER_PRICES[tier].priceId);
 
-      const requiresPaymentNow = hasUsedFreeTrial && !skipPayment && !COMMANDER_FREE_MODE;
+      // Home games are free (2026-12-31): active at once, no trial to run out, no checkout.
+      const freePlan = tierIsFree(tier);
+      const requiresPaymentNow = hasUsedFreeTrial && !skipPayment && !COMMANDER_FREE_MODE && !freePlan;
 
       if (requiresPaymentNow && hasRealStripeConfig) {
         if (!paymentMethodId) {
@@ -965,12 +961,12 @@ export default async function handler(req, res) {
         }
         subscriptionData = updatedSub || { ...existingSub, ...preservedUpdate };
       } else {
-        const initialTrialEndsAt = (stripeSubscriptionId || !requiresPaymentNow)
+        const initialTrialEndsAt = !freePlan && (stripeSubscriptionId || !requiresPaymentNow)
           ? new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
           : null;
-        const initialStatus = stripeSubscriptionId
-          ? 'trialing'
-          : (requiresPaymentNow ? 'past_due' : 'trialing');
+        const initialStatus = freePlan
+          ? 'active'
+          : (requiresPaymentNow && !stripeSubscriptionId ? 'past_due' : 'trialing');
         const { data: newSub, error: subError } = await getSupabase()
           .from('commander_subscriptions')
           .insert({
@@ -1262,12 +1258,12 @@ export default async function handler(req, res) {
         }
       }
 
-      // ─── 9. Stripe Checkout for the plan ($1 opening months) ─────────────
+      // ─── 9. Stripe Checkout for the plan ($1 first month) ───────────────
       // Best-effort: the room exists either way, and Plan & Billing in
       // Settings opens the same Checkout later.
       let checkoutUrl = null;
-      try {
-        const checkout = await callBilling({ action: 'checkout', venue_id: venueId, tier, email, first_month: true, ...(tier === 'home_game' && !invited ? HOME_GAME_RETURN : {}) });
+      if (!freePlan) try {
+        const checkout = await callBilling({ action: 'checkout', venue_id: venueId, tier, email, first_month: true });
         if (checkout.ok) checkoutUrl = checkout.url;
         else console.warn('[create-subscription] checkout not opened:', checkout.error);
       } catch (e) {

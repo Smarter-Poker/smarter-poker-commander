@@ -37,8 +37,7 @@ import {
   displayTierPrice,
   displayTierPeriod,
   displayTierTrialTagline,
-  tierIntroMonths,
-  COMMANDER_FIRST_MONTH_PRICE,
+  tierIsFree,
 } from '../../src/lib/commander/tierConfig';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -106,8 +105,6 @@ const SETUP_CHECKLIST = [
 /**
  * Only permit return URLs that start with an internal /hub/commander path.
  */
-const introSpan = (tier) => (tierIntroMonths(tier) > 1 ? `The First ${tierIntroMonths(tier)} Months` : 'The First Month');
-
 function sanitizeReturnPath(raw) {
   if (typeof raw !== 'string') return null;
   if (!raw.startsWith('/')) return null;
@@ -1859,7 +1856,7 @@ function Registration({ router }) {
                         <div className="text-[#BDD0E2] text-xs">
                           {COMMANDER_FREE_MODE
                             ? 'All Commander Features Are Free While In Beta. No Credit Card Required.'
-                            : 'Your Card Is Entered Securely With Stripe Once Your Account Is Created. Cancel Anytime.'}
+                            : tierIsFree(lockedTier) ? 'Home Games Are Free. No Trial And Nothing To Cancel.' : 'Your Card Is Entered Securely With Stripe Once Your Account Is Created. Cancel Anytime.'}
                         </div>
                       </div>
                       <div className="text-right whitespace-nowrap">
@@ -1962,7 +1959,7 @@ function Registration({ router }) {
                 ))}
               </div>
               <div className="p-4 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl text-center text-[#F2F7FF] text-sm">
-                <span className="font-semibold">{displayTierTrialTagline(selectedTier)}</span> - {COMMANDER_FREE_MODE ? COMMANDER_FREE_SUBTEXT : 'Card Payment Through Stripe. Cancel Anytime.'}
+                <span className="font-semibold">{displayTierTrialTagline(selectedTier)}</span> - {COMMANDER_FREE_MODE ? COMMANDER_FREE_SUBTEXT : tierIsFree(selectedTier) ? 'Home Games Are Free. No Trial And Nothing To Cancel.' : 'Card Payment Through Stripe. Cancel Anytime.'}
               </div>
               <div className="flex items-start gap-3">
                 <input
@@ -2109,12 +2106,11 @@ function Registration({ router }) {
               )}
               {registrationResult?.checkoutUrl && (
                 <p className="text-xs text-[#9FB3C8]">
-                  Payment Is Taken Securely By Stripe. {tierIntroMonths(selectedTier) > 1 && `$${COMMANDER_FIRST_MONTH_PRICE} A Month For ${tierIntroMonths(selectedTier)} Months. `}After {introSpan(selectedTier)}, {displayTierPrice(selectedTier)}/Month. Cancel Anytime From Settings, Plan &amp; Billing.
+                  Payment Is Taken Securely By Stripe. After The First Month, {displayTierPrice(selectedTier)}/Month. Cancel Anytime From Settings, Plan &amp; Billing.
                 </p>
               )}
 
-              {/* Listing a home game needs the plan, so there is no way past payment while Stripe is open. */}
-              {!(isHomeGameFlow && !invited && registrationResult?.checkoutUrl) && <SatinButton variant={registrationResult?.checkoutUrl ? 'secondary' : 'primary'}
+              <SatinButton variant={registrationResult?.checkoutUrl ? 'secondary' : 'primary'}
                 type="button"
                 onClick={handleCompletionCta}
                 disabled={loading}
@@ -2123,7 +2119,7 @@ function Registration({ router }) {
                 {invited ? 'Open Club Commander' : queryReturn
                   ? (isHomeGameFlow ? 'Continue To Create Your Home Game' : 'Continue')
                   : 'Sign In To Dashboard'}
-              </SatinButton>}
+              </SatinButton>
             </div>
           )}
 
