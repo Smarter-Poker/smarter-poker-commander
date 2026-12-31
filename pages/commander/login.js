@@ -452,6 +452,17 @@ export default function CommanderLogin() {
     setError(null);
 
     try {
+      // The shared demo login never signs in on the player site, where it would
+      // replace the visitor's own Smarter.Poker login. Its page opens it.
+      if (email.trim().toLowerCase() === 'demo@clubjaqk.com') {
+        const { demoUrlOffPlayerSite } = await import('../../src/lib/commander/clubJaqkDemoProspect');
+        const offPlayerSite = demoUrlOffPlayerSite({ hostname: window.location.hostname });
+        if (offPlayerSite) {
+          window.location.href = offPlayerSite;
+          return;
+        }
+      }
+
       // Sign in with Supabase
       const supabase = await loadSupabase();
       const { data, error: authError } = await supabase.auth.signInWithPassword({

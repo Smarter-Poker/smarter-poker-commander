@@ -35,6 +35,7 @@ import { safeRedirectPath } from '../../src/lib/commander/safeRedirectPath';
 import {
   JAQK_OUTREACH_TOKEN_RE,
   PROSPECT_CONTEXT_SESSION_KEY,
+  demoUrlOffPlayerSite,
   extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
 } from '../../src/lib/commander/clubJaqkDemoProspect';
@@ -364,6 +365,13 @@ export default function ClubJaqkDemoLauncherPage() {
       if (launching) return;
       setLaunching(true);
       setError(null);
+      // Never sign the demo in on the player site: it would replace the
+      // visitor's own Smarter.Poker login. Go to Commander's origin first.
+      const offPlayerSite = demoUrlOffPlayerSite(window.location, explicitSurface);
+      if (offPlayerSite) {
+        window.location.replace(offPlayerSite);
+        return;
+      }
       setStatusMessage('Opening Club JAQK 24/7 Live Sample Floor...');
 
       try {
