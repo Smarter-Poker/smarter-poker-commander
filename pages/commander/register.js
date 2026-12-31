@@ -1861,8 +1861,8 @@ function Registration({ router }) {
                       </div>
                       <div className="text-right whitespace-nowrap">
                         <span className="text-2xl font-bold">{displayTierPrice(lockedTier)}</span>
-                        {!COMMANDER_FREE_MODE && (
-                          <span className="text-[#9FB3C8] text-xs"> /Mo After {introSpan(lockedTier)}</span>
+                        {!COMMANDER_FREE_MODE && !tierIsFree(lockedTier) && (
+                          <span className="text-[#9FB3C8] text-xs"> /Mo After The First Month</span>
                         )}
                       </div>
                     </div>
