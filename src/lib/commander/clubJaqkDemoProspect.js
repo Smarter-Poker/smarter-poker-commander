@@ -9,6 +9,7 @@
 
 export const PROSPECT_CONTEXT_SESSION_KEY = 'jaqk_prospect_context';
 export const GM_TOUR_SESSION_KEY = 'jaqk_gm_tour_v1';
+export const SHIFT_TRYOUT_SESSION_KEY = 'sp_jaqk_shift_tryout_v1';
 export const JAQK_OUTREACH_COOKIE_NAME = 'sp_jaqk_outreach';
 export const JAQK_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{16,64}$/i;
 export const REGISTER_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
@@ -294,6 +295,12 @@ export function extractProspectContextFromQuery(query) {
   };
 }
 
+export const JAQK_SHIFT_TRYOUT_SURFACES = Object.freeze([
+  'shift_step_1_waitlist',
+  'shift_step_2_clock',
+  'shift_step_3_completed',
+]);
+
 const ALLOWED_DEMO_SURFACE_KEYS = new Set([
   'dashboard',
   'waitlist',
@@ -315,6 +322,9 @@ const ALLOWED_DEMO_SURFACE_KEYS = new Set([
   'roi_modeled',
   'callback_requested',
   'setup_call_booked',
+  'shift_step_1_waitlist',
+  'shift_step_2_clock',
+  'shift_step_3_completed',
 ]);
 
 /**

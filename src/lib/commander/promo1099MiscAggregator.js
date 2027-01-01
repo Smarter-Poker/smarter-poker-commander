@@ -383,6 +383,7 @@ async function safePagedRows(buildQuery, fallbackQuery = null) {
  * @param {{
  *   venueId: number | string,
  *   year?: number | string,
+ *   taxYear?: number | string,
  *   filterMemberId?: string | null,
  *   filterPlayerId?: string | null,
  *   excludeTournamentEntryId?: string | null,
@@ -404,7 +405,7 @@ async function safePagedRows(buildQuery, fallbackQuery = null) {
  */
 export async function aggregateVenuePromo1099Misc(supabase, params) {
   const venueId = Number(params?.venueId);
-  const bounds = calendarYearBoundsUtc(resolveCalendarTaxYear(params?.year));
+  const bounds = calendarYearBoundsUtc(resolveCalendarTaxYear(params?.year ?? params?.taxYear));
   if (!supabase || typeof supabase.from !== 'function' || !Number.isFinite(venueId) || venueId <= 0) {
     return {
       year: bounds.year,
@@ -1059,7 +1060,7 @@ export async function aggregateVenuePromo1099Misc(supabase, params) {
  */
 export async function evaluatePromoPayout1099Gate(supabase, params) {
   const venueId = Number(params?.venueId);
-  const year = resolveCalendarTaxYear(params?.year);
+  const year = resolveCalendarTaxYear(params?.year ?? /** @type {any} */ (params)?.taxYear);
   const proposedCents = usdToCents(params?.proposedAmountUsd);
   const cleanMemberId = params?.memberId ? String(params.memberId).trim() : null;
   const cleanPlayerId = params?.playerId ? String(params.playerId).trim() : null;
@@ -1380,7 +1381,7 @@ export async function evaluatePromoPayout1099Gate(supabase, params) {
  * }} params
  */
 export async function aggregatePlayerPromo1099MiscYtd(supabase, params) {
-  const year = resolveCalendarTaxYear(params?.year);
+  const year = resolveCalendarTaxYear(params?.year ?? /** @type {any} */ (params)?.taxYear);
   const cleanPlayerId = String(params?.playerId || '').trim();
   const memberships = Array.isArray(params?.memberships) ? params.memberships : [];
 
@@ -1492,7 +1493,7 @@ export async function aggregatePlayerPromo1099MiscYtd(supabase, params) {
  * @returns {string}
  */
 export function buildVenue1099MiscCsv(params) {
-  const year = resolveCalendarTaxYear(params?.year);
+  const year = resolveCalendarTaxYear(params?.year ?? /** @type {any} */ (params)?.taxYear);
   const payerName = String(params?.payerName || '');
   const payerEin = String(params?.payerEin || '');
   const list = (Array.isArray(params?.recipients) ? params.recipients : []).filter((r) =>

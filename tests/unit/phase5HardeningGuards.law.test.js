@@ -205,7 +205,11 @@ describe('Law 1 - AutomationPauseBanner drives real PUT /api/promotions/automati
 describe('Law 2 - W2gFilingQueuePanel & JackpotSolvencyForecastPanel consume exact real handler JSON schemas', () => {
   it('renders non-zero W-2G pending counts, gross totals, Ready To File filter chip, and disabled checkboxes for filed rows', async () => {
     const nowIso = new Date().toISOString();
-    const currentYear = new Date().getFullYear();
+    const chicagoYear = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Chicago',
+      year: 'numeric',
+    }).format(new Date());
+    const currentYear = Number(chicagoYear) || new Date().getFullYear();
     harness.reset({
       poker_venues: [{ id: VENUE, name: 'Club Twelve Poker' }],
       commander_venue_settings: [

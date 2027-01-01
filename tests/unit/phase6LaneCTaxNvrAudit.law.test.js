@@ -82,7 +82,7 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 const VENUE_ID = 6101;
-const TAX_YEAR = 2026;
+const TAX_YEAR = new Date().getUTCFullYear();
 const MEMBER_A_ID = 'aaaaaaaa-6101-4111-8111-666666666611';
 const PLAYER_A_ID = '99999999-aaaa-4111-8111-666666666601';
 const MEMBER_B_ID = 'bbbbbbbb-6101-4111-8111-666666666622';

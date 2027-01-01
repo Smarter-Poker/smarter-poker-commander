@@ -15,6 +15,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
+import ClubJaqkShiftTryoutDrawer from './ClubJaqkShiftTryoutDrawer';
 import {
   LayoutDashboard,
   Users,
@@ -991,6 +992,15 @@ export default function ClubJaqkDemoSandboxBar() {
               data-testid="jaqk-gm-guided-tour"
               className="inline-flex shrink-0 flex-nowrap items-center gap-1.5"
             >
+              <ClubJaqkShiftTryoutDrawer
+                pathname={router.pathname}
+                asPath={router.asPath}
+                prospectCtx={prospectCtx}
+                selfServeTrialHref={selfServeTrialHref}
+                useInMyRoomHref={buildUseInMyRoomHref(prospectCtx)}
+                onOpenSetupBooking={() => openOwnerProposalPopover('book')}
+              />
+
               <div className="relative inline-flex shrink-0 items-center">
                 <button
                   type="button"
