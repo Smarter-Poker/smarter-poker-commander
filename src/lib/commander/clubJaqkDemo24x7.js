@@ -1242,10 +1242,17 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
       || nowMs - prevOpenedMs > 14 * 3600 * 1000
       || String(prevOpen?.opened_by_name || '').toUpperCase().includes('BEKAVAC');
 
+    const hasRevokedDevices = Boolean(
+      baseTc.revoked_device_ids
+      && typeof baseTc.revoked_device_ids === 'object'
+      && Object.keys(baseTc.revoked_device_ids).length > 0,
+    );
+
     const freshOpenedIso = new Date(nowMs - 90 * 60 * 1000).toISOString();
     const nextTc = {
       ...baseTc,
       room_status: 'open',
+      revoked_device_ids: {},
       last_open_day: needsOpenRefresh
         ? {
             business_date: todayChicago,
@@ -1290,6 +1297,7 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
       && existingSettings.room_open === true
       && existingSettings.show_player_names_on_display === true
       && !needsOpenRefresh
+      && !hasRevokedDevices
       && cleanTicker === rawTicker
     ) {
       return;

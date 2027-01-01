@@ -65,6 +65,10 @@ import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import {
+  isClubJaqkDemoBrowserSession,
+  releaseDemoKioskAndDeviceLocks,
+} from '../../src/lib/commander/clubJaqkDemoProspect';
+import {
   DEVICE_CREDENTIAL_HEADER,
   getDeviceCredential,
   readAll as readAllDeviceCredentials,
@@ -587,6 +591,22 @@ export default function MembershipKiosk() {
   const bootstrapKioskSession = (state) => {
     const params = new URLSearchParams(window.location.search);
     const requestedLock = params.get('lock') === '1';
+
+    // Club JAQK 24/7 shared sample sandbox (`demo@clubjaqk.com`): allow full
+    // interactive kiosk exploration without locking the browser into walk-up
+    // kiosk confinement or scrubbing the visitor's active sample staff session.
+    if (!requestedLock && isClubJaqkDemoBrowserSession(window.localStorage)) {
+      releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
+      const demoStaffStr = getStaffSession();
+      const demoStaff = demoStaffStr ? JSON.parse(demoStaffStr) : {};
+      if (demoStaff.venue_name) setVenueName(demoStaff.venue_name);
+      setVenueId(demoStaff.venue_id || 1996);
+      setStaffHeader(demoStaffStr);
+      setKioskDeviceToken('');
+      setStaffMissing(false);
+      return;
+    }
+
     const storedLock = window.localStorage.getItem('commander_kiosk_locked') === '1';
     const existingDevice = readStoredKioskCredential();
 
@@ -713,6 +733,18 @@ export default function MembershipKiosk() {
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
+      if (params.get('lock') !== '1' && isClubJaqkDemoBrowserSession(window.localStorage)) {
+        releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
+        setKioskLocked(false);
+        if (params.get('mode') === 'lobby_checkin') {
+          setLobbyCheckInMode(true);
+          setMode('checkin_scan');
+        }
+        if (params.get('mode') === 'renew') {
+          setRenewQuery({ venueId: params.get('venue') || '', planId: params.get('plan') || '' });
+        }
+        return;
+      }
       const hasActiveDeviceToken = Boolean(
         kioskDeviceToken
         || window.localStorage.getItem(KIOSK_DEVICE_TOKEN_KEY)

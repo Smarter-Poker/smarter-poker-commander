@@ -170,6 +170,15 @@ export default function CommanderLogin() {
    */
   const completeLogin = useCallback(async (user, accessToken, remember = true) => {
     const helpers = await loadLoginHelpers();
+    // Always release any leftover walk-up kiosk confinement flag when a user
+    // completes an authenticated login, even if a prior locked kiosk session had
+    // already scrubbed `commander_staff` to null.
+    try {
+      localStorage.removeItem('commander_kiosk_locked');
+      localStorage.removeItem('commander_kiosk_device_token');
+      localStorage.removeItem('commander_kiosk_venue');
+      sessionStorage.removeItem('commander_kiosk_pin_handoff');
+    } catch { /* storage unavailable */ }
     // If another operator was previously signed in on this terminal, wipe
     // their cached cage/player/EIN/IndexedDB/SW state before switching sessions.
     const previousStaff = readStaffSession();
@@ -280,7 +289,10 @@ export default function CommanderLogin() {
         const helpers = await loadLoginHelpers();
         helpers.restoreDashboardCategory(window.sessionStorage, document.referrer, window.location.origin);
         pendingBridgeQuery = helpers.dashboardBridgeQuery(window.sessionStorage);
-        if (router.query.manual === '1') {
+        if (router.query.manual === '1' || router.query.demo === '1') {
+          if (router.query.demo === '1') {
+            setEmail((prev) => prev || 'demo@clubjaqk.com');
+          }
           stopTimers();
           setCheckingSession(false);
           return;
@@ -384,6 +396,9 @@ export default function CommanderLogin() {
           }
           if (String(session.user.email || '').trim().toLowerCase() === 'demo@clubjaqk.com') {
             try {
+              localStorage.removeItem('commander_kiosk_locked');
+              localStorage.removeItem('commander_kiosk_device_token');
+              localStorage.removeItem('commander_kiosk_venue');
               localStorage.setItem('commander_demo_mode', 'jaqk');
               localStorage.setItem('commander_active_venue_id', '1996');
             } catch { /* ignore storage restrictions */ }
@@ -392,6 +407,10 @@ export default function CommanderLogin() {
           // Supabase user - a different account signed in on the same device
           // must get its own session, not the previous owner's venue.
           if (isStaffSessionHealthy() && readStaffSession()?.user_id === session.user.id && !helpers.readDeviceClubPreference(session.user.id)) {
+            try {
+              localStorage.removeItem('commander_kiosk_locked');
+              localStorage.removeItem('commander_kiosk_device_token');
+            } catch { /* ignore */ }
             window.location.href = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
               allowedPrefixes: ['/commander'],
               disallowPrefixes: ['/commander/login'],
@@ -486,17 +505,21 @@ export default function CommanderLogin() {
 
       if (email.trim().toLowerCase() === 'demo@clubjaqk.com') {
         try {
+          localStorage.removeItem('commander_kiosk_locked');
+          localStorage.removeItem('commander_kiosk_device_token');
+          localStorage.removeItem('commander_kiosk_venue');
           localStorage.setItem('commander_demo_mode', 'jaqk');
           localStorage.setItem('commander_active_venue_id', '1996');
         } catch {
           /* ignore storage restrictions */
         }
         // Pulse 24/7 Club JAQK live floor heartbeat & mint commander_admin_session PIN cookie
+        // without creating a second competing GoTrue password session (`pulseOnly: true`).
         await fetch('/api/commander/demo/jaqk-launch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ surface: '/commander/dashboard' }),
+          body: JSON.stringify({ surface: '/commander/dashboard', pulseOnly: true }),
         }).catch(() => null);
       }
 

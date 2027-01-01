@@ -297,9 +297,17 @@ export default async function handler(req, res) {
               } catch {
                   // PIN session secret is optional in isolated test environments
               }
+              // Shared public sample account (`demo@clubjaqk.com`) intentionally omits
+              // `sid` and PIN-terminal `id` so:
+              //   1) another concurrent visitor clicking Sign Out (GoTrue global logout)
+              //      never invalidates active demo browsers mid-exploration via
+              //      `fn_ca_player_session_live`,
+              //   2) client `isStaffSessionHealthy()` + `renewStaffSession()` track the
+              //      full 24h `OWNER_SESSION_TTL_MS` while `verifyStaffSession` Path 2
+              //      still resolves the real `Marcus Sterling` `commander_staff` row (`id`),
+              //   3) `security_gate_enabled: false` caches `'off'` immediately on sign-in
+              //      so sensitive screens open with zero blank `'checking'` hold or PIN wall.
               const demo_staff_session = signStaffSession({
-                  sid,
-                  id: demoStaff?.id,
                   user_id: userId,
                   venue_id: JAQK_VENUE_ID,
                   role: 'manager',
@@ -308,7 +316,11 @@ export default async function handler(req, res) {
                   venue_name: sessionVenueName(demoSubscription),
                   is_demo: true,
               });
-              return res.status(200).json({ subscription: demoSubscription, staff_session: demo_staff_session });
+              return res.status(200).json({
+                  subscription: demoSubscription,
+                  staff_session: demo_staff_session,
+                  security_gate_enabled: false,
+              });
           }
 
           // Path 2: Non-owner commander_staff member (managers, floor, brush, dualrate, dealers)

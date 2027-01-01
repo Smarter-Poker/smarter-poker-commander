@@ -25,6 +25,7 @@ import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { isStaffSessionHealthy } from '../../src/lib/commander/staffSession';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import styles from '../../src/components/commander/dashboard/CobaltDashboard.module.css';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
@@ -345,6 +346,23 @@ export default function CommanderDashboard() {
 
       // Signed PIN-only floor terminal sessions authenticate via HMAC x-staff-session
       // without a Supabase Auth JWT; do not wipe them when getSession() returns null.
+      // Likewise, the shared Club JAQK 24/7 sample manager session (`is_demo: true` on
+      // `venue_id: 1996`) must not kick active prospects off the dashboard if another
+      // concurrent visitor triggers a global GoTrue signOut; silently self-heal the
+      // browser's demo Supabase token in the background while keeping `commander_staff` live.
+      const isHealthyJaqkDemoStaff = Boolean(
+        parsedStaff?.is_demo === true
+        && Number(parsedStaff?.venue_id) === 1996
+        && String(parsedStaff?.email || '').toLowerCase() !== 'daniel@bekavactrading.com'
+        && isStaffSessionHealthy(parsedStaff),
+      );
+      if (isHealthyJaqkDemoStaff) {
+        try {
+          localStorage.removeItem('commander_kiosk_locked');
+          localStorage.removeItem('commander_kiosk_device_token');
+          localStorage.removeItem('commander_kiosk_venue');
+        } catch { /* ignore */ }
+      }
       if (!isValidPinStaffSession(parsedStaff)) {
         try {
           const { supabase } = await import('../../src/lib/supabase');
@@ -353,6 +371,26 @@ export default function CommanderDashboard() {
           if (!session) {
             const { data: { session: refreshed } } = await supabase.auth.refreshSession();
             if (!refreshed && !controller.signal.aborted) {
+              if (isHealthyJaqkDemoStaff) {
+                fetch('/api/commander/demo/jaqk-launch', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify({ surface: '/commander/dashboard' }),
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((d) => {
+                    if (d?.access_token && d?.refresh_token && !controller.signal.aborted) {
+                      return supabase.auth.setSession({
+                        access_token: d.access_token,
+                        refresh_token: d.refresh_token,
+                      });
+                    }
+                    return null;
+                  })
+                  .catch(() => {});
+                return;
+              }
               localStorage.removeItem('commander_venue');
               localStorage.removeItem('commander_subscription');
               const remembered = localStorage.getItem('commander_remember');

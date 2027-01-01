@@ -33,8 +33,19 @@ import {
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 const DEFAULT_SUPABASE_URL = 'https://kuklfnapbkmacvwxktbh.supabase.co';
+const JAQK_LAUNCH_WARM_TTL_MS = 60 * 1000;
 
 let _adminSupabase = null;
+let _warmLaunchSnapshot = { at: 0, ensured: null, floor: null };
+
+export function _resetJaqkLaunchWarmCacheForTests() {
+  _warmLaunchSnapshot = { at: 0, ensured: null, floor: null };
+}
+
+function canUseWarmLaunchCache() {
+  return process.env.NODE_ENV !== 'test' && !process.env.VITEST;
+}
+
 function getAdminSupabase() {
   if (!_adminSupabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_SUPABASE_URL;
@@ -132,10 +143,25 @@ export default async function handler(req, res) {
     }
 
     const adminSupabase = getAdminSupabase();
-    const ensured = await ensureClubJaqkDemoAccount(adminSupabase);
-    const floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
+    const nowMs = Date.now();
+    const useWarm =
+      canUseWarmLaunchCache()
+      && _warmLaunchSnapshot.floor
+      && _warmLaunchSnapshot.ensured?.user?.id
+      && nowMs - _warmLaunchSnapshot.at < JAQK_LAUNCH_WARM_TTL_MS;
+
+    let ensured = useWarm ? _warmLaunchSnapshot.ensured : null;
+    let floor = useWarm ? _warmLaunchSnapshot.floor : null;
+    if (!useWarm) {
+      ensured = await ensureClubJaqkDemoAccount(adminSupabase);
+      floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
+      if (canUseWarmLaunchCache() && ensured?.user?.id && floor) {
+        _warmLaunchSnapshot = { at: Date.now(), ensured, floor };
+      }
+    }
 
     const rawSurface = typeof req.body?.surface === 'string' ? req.body.surface.trim() : '/commander/dashboard';
+    const pulseOnly = req.body?.pulseOnly === true;
     const outreachToken = extractOutreachTokenFromLaunchRequest(req);
     let prospectPrefill = null;
 
@@ -148,6 +174,23 @@ export default async function handler(req, res) {
       prospectPrefill = engagement?.prefill
         ? sanitizeLaunchProspectPrefill({ ...engagement.prefill, outreachToken }, outreachToken)
         : { outreachToken };
+    }
+
+    if (pulseOnly) {
+      if (ensured?.user?.id) {
+        try {
+          const cookieVal = await createPinSession(ensured.user.id);
+          res.setHeader('Set-Cookie', buildSessionCookie(cookieVal));
+        } catch {
+          /* PIN secret optional in local/test builds */
+        }
+      }
+      return res.status(200).json({
+        ok: true,
+        pulseOnly: true,
+        floor,
+        prospectPrefill,
+      });
     }
 
     const authClient = buildIsolatedAuthClient();

@@ -3189,5 +3189,147 @@ describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 
     expect(loginSrc).toContain("localStorage.setItem('commander_demo_mode', 'jaqk')");
     expect(loginSrc).toContain("localStorage.setItem('commander_active_venue_id', '1996')");
     expect(loginSrc).toContain("fetch('/api/commander/demo/jaqk-launch'");
+    expect(loginSrc).toContain('pulseOnly: true');
+  });
+
+  it('keeps Club JAQK demo users logged in across Kiosk, Table Tablets, Cashier, Settings, concurrent Sign Outs, and leftover kiosk locks while preserving real owner/club security', async () => {
+    const {
+      isClubJaqkDemoBrowserSession,
+      releaseKioskConfinementOnSignIn,
+      releaseDemoKioskAndDeviceLocks,
+    } = await import('../../src/lib/commander/clubJaqkDemoProspect');
+    const { isStaffSessionHealthy } = await import('../../src/lib/commander/staffSession');
+
+    const makeStorage = (entries = []) => {
+      const map = new Map(entries);
+      return {
+        map,
+        get length() {
+          return map.size;
+        },
+        key: (idx) => Array.from(map.keys())[idx] ?? null,
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => map.set(k, String(v)),
+        removeItem: (k) => map.delete(k),
+      };
+    };
+
+    // 1. isClubJaqkDemoBrowserSession strictly isolates venue 1996 demo vs real owner & real clubs
+    const demoStore = makeStorage([
+      ['commander_staff', JSON.stringify({ venue_id: 1996, role: 'manager', email: 'demo@clubjaqk.com', is_demo: true })],
+      ['commander_kiosk_locked', '1'],
+      ['commander_kiosk_device_token', 'kiosk-1996-tok'],
+      ['commander_device_credentials', JSON.stringify({ '1996:room': { token: 't1' }, '42:room': { token: 't2' } })],
+      ['commander_device_credential:1996:17', 'legacy-revoked'],
+    ]);
+    const demoSessionStore = makeStorage([['commander_kiosk_pin_handoff', '1']]);
+    expect(isClubJaqkDemoBrowserSession(demoStore)).toBe(true);
+
+    const realOwnerStore = makeStorage([
+      ['commander_staff', JSON.stringify({ venue_id: 1996, role: 'owner', email: 'daniel@bekavactrading.com' })],
+      ['commander_demo_mode', 'jaqk'],
+    ]);
+    expect(isClubJaqkDemoBrowserSession(realOwnerStore)).toBe(false);
+
+    const otherVenueStore = makeStorage([
+      ['commander_staff', JSON.stringify({ venue_id: 1828, role: 'manager', email: 'demo@clubjaqk.com', is_demo: true })],
+    ]);
+    expect(isClubJaqkDemoBrowserSession(otherVenueStore)).toBe(false);
+
+    // 2. releaseDemoKioskAndDeviceLocks clears 1996 kiosk/device locks while preserving other venues
+    releaseDemoKioskAndDeviceLocks(demoStore, demoSessionStore);
+    expect(demoStore.getItem('commander_kiosk_locked')).toBeNull();
+    expect(demoStore.getItem('commander_kiosk_device_token')).toBeNull();
+    expect(demoStore.getItem('commander_device_credential:1996:17')).toBeNull();
+    expect(demoSessionStore.getItem('commander_kiosk_pin_handoff')).toBeNull();
+    expect(JSON.parse(demoStore.getItem('commander_device_credentials'))).toEqual({
+      '42:room': { token: 't2' },
+    });
+
+    const poisonedSignInStore = makeStorage([
+      ['commander_kiosk_locked', '1'],
+      ['commander_kiosk_device_token', 'stale-kiosk-tok'],
+    ]);
+    releaseKioskConfinementOnSignIn(poisonedSignInStore, demoSessionStore);
+    expect(poisonedSignInStore.getItem('commander_kiosk_locked')).toBeNull();
+    expect(poisonedSignInStore.getItem('commander_kiosk_device_token')).toBeNull();
+
+    // 3. check-subscription returns security_gate_enabled: false and sid/id-free 24h staff_session for demo@clubjaqk.com ONLY
+    const subRes = await call(routes.checkSubscription, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: { preferred_venue_id: 1996 },
+    });
+    expect(subRes.statusCode).toBe(200);
+    expect(subRes.body.security_gate_enabled).toBe(false);
+    expect(subRes.body.staff_session.sid).toBeUndefined();
+    expect(subRes.body.staff_session.id).toBeUndefined();
+    expect(subRes.body.staff_session.user_id).toBe(DEMO_USER.id);
+    expect(subRes.body.staff_session.is_demo).toBe(true);
+    expect(isStaffSessionHealthy(subRes.body.staff_session)).toBe(true);
+    // Expired >24h demo session is accurately detected as unhealthy (was previously masked by PIN `id`)
+    expect(
+      isStaffSessionHealthy({
+        ...subRes.body.staff_session,
+        session_ts: Date.now() - 25 * 3600 * 1000,
+      }),
+    ).toBe(false);
+
+    // 4. jaqk-launch pulseOnly: true pulses floor + mints PIN cookie WITHOUT calling signInWithPassword
+    let signInCalls = 0;
+    mockSignInResult = () => {
+      signInCalls += 1;
+      return {
+        data: { session: { access_token: 'a', refresh_token: 'r', user: DEMO_USER }, user: DEMO_USER },
+        error: null,
+      };
+    };
+    const pulseRes = await call(routes.jaqkLaunch, {
+      method: 'POST',
+      body: { surface: '/commander/dashboard', pulseOnly: true },
+    });
+    expect(pulseRes.statusCode).toBe(200);
+    expect(pulseRes.body).toMatchObject({ ok: true, pulseOnly: true });
+    expect(signInCalls).toBe(0);
+    expect(String(pulseRes.getHeader('set-cookie') || '')).toContain('commander_admin_session=');
+
+    // 5. ensureClubJaqkOpenBusinessDay clears stale revoked_device_ids on venue 1996
+    harness.db.tables.commander_venue_settings = [
+      {
+        venue_id: JAQK_VENUE_ID,
+        room_open: true,
+        show_player_names_on_display: true,
+        desk_customization: {
+          tickerMessage: 'Club JAQK 24/7 Live Poker Room',
+          tc_config: {
+            room_status: 'open',
+            revoked_device_ids: { 'tablet-1996-table-17': '2026-12-22T20:20:26.860Z' },
+          },
+        },
+      },
+    ];
+    await runClubJaqk24x7FloorHeartbeat(harness.client());
+    const cleanedSettings = harness.db.tables.commander_venue_settings.find((s) => Number(s.venue_id) === JAQK_VENUE_ID);
+    expect(cleanedSettings.desk_customization.tc_config.revoked_device_ids).toEqual({});
+
+    // 6. Source contracts across Kiosk, Table Tablets, Demo, Login, SSO, Dashboard & SandboxBar
+    const kioskSrc = read('pages/commander/kiosk.js');
+    expect(kioskSrc).toContain('isClubJaqkDemoBrowserSession(window.localStorage)');
+    expect(kioskSrc).toContain('releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage)');
+
+    for (const relPath of [
+      'pages/commander/dealer/[tableNumber].js',
+      'pages/commander/tablet/[tableNumber].js',
+      'pages/commander/player/[tableNumber].js',
+    ]) {
+      const deviceSrc = read(relPath);
+      expect(deviceSrc).toContain('keepDemoStaff');
+    }
+
+    expect(read('pages/commander/demo.js')).toContain('releaseDemoKioskAndDeviceLocks');
+    expect(read('pages/commander/login.js')).toContain("removeItem('commander_kiosk_locked')");
+    expect(read('pages/auth/sso.js')).toContain("removeItem('commander_kiosk_locked')");
+    expect(read('pages/commander/dashboard.js')).toContain('isHealthyJaqkDemoStaff');
+    expect(read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx')).toContain('releaseDemoKioskAndDeviceLocks');
   });
 });
