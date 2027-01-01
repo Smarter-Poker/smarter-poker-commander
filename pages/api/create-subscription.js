@@ -33,6 +33,7 @@ import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 import {
   isClubJaqkDemoEmail,
   JAQK_OUTREACH_TOKEN_RE,
+  readOutreachCookieToken,
   notifyWorldHubCommanderTrialProvisioned,
 } from '../../src/lib/commander/clubJaqkDemo24x7';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
@@ -1277,12 +1278,24 @@ export default async function handler(req, res) {
         pastDueSince: subscriptionData?.updated_at || null,
       });
 
-      const rawOutreachToken = typeof req.body?.outreachToken === 'string'
+      const rawBodyOutreachToken = typeof req.body?.outreachToken === 'string'
         ? req.body.outreachToken.trim()
         : '';
-      if (rawOutreachToken && JAQK_OUTREACH_TOKEN_RE.test(rawOutreachToken)) {
+      const rawCookieHeader = typeof req.headers?.cookie === 'string'
+        ? req.headers.cookie
+        : Array.isArray(req.headers?.cookie)
+          ? req.headers.cookie.join('; ')
+          : '';
+      const cookieOutreachToken = rawCookieHeader ? readOutreachCookieToken(rawCookieHeader) : '';
+      const resolvedOutreachToken =
+        rawBodyOutreachToken && JAQK_OUTREACH_TOKEN_RE.test(rawBodyOutreachToken)
+          ? rawBodyOutreachToken
+          : cookieOutreachToken && JAQK_OUTREACH_TOKEN_RE.test(cookieOutreachToken)
+            ? cookieOutreachToken
+            : null;
+      if (resolvedOutreachToken || venueId) {
         await notifyWorldHubCommanderTrialProvisioned({
-          outreachToken: rawOutreachToken,
+          outreachToken: resolvedOutreachToken,
           venueId,
           organizationName: typeof clubInfo.name === 'string' ? clubInfo.name.trim() : null,
           tier,

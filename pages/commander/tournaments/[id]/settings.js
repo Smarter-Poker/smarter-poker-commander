@@ -696,6 +696,32 @@ export default function TournamentSettings() {
     setStartingChips(template.starting_chips);
   };
 
+  const handleImportedSheetMetadata = useCallback((meta) => {
+    if (!meta || typeof meta !== 'object') return;
+    const isCompletedOrCanceled = ['completed', 'cancelled', 'canceled'].includes(
+      String(tournament?.status || '').toLowerCase(),
+    );
+    if (isCompletedOrCanceled) return;
+    if (!((tournament?.current_entries || 0) > 0)) {
+      if (Number.isFinite(meta.buyinAmount) && meta.buyinAmount > 0) {
+        setBuyinAmount(meta.buyinAmount);
+        setBuyinFee(Number.isFinite(meta.buyinFee) && meta.buyinFee >= 0 ? meta.buyinFee : 0);
+      } else if (Number.isFinite(meta.buyIn) && meta.buyIn > 0) {
+        setBuyinAmount(meta.buyIn);
+        setBuyinFee(0);
+      }
+      if (Number.isFinite(meta.startingStack) && meta.startingStack >= 100) {
+        setStartingChips(meta.startingStack);
+      }
+    }
+    if (Number.isFinite(meta.lateRegLevels) && meta.lateRegLevels >= 1) {
+      setLateRegLevels(meta.lateRegLevels);
+    }
+    if (Number.isFinite(meta.guarantee) && meta.guarantee > 0) {
+      setGuaranteedPool(String(meta.guarantee));
+    }
+  }, [tournament?.status, tournament?.current_entries]);
+
   // ===== PAYOUT MANAGEMENT =====
   const poolMetrics = computeSettingsPrizePool({
     estimatedEntries,
@@ -1606,8 +1632,11 @@ export default function TournamentSettings() {
                 <BlindStructureEditor
                   structure={levels}
                   onChange={(next) => setLevels(withSequentialLevels(next))}
+                  onImportMetadata={handleImportedSheetMetadata}
                   startingChips={Number(startingChips) || 0}
                   lateRegLevels={Number(lateRegLevels) || 0}
+                  gameVariant={settingsBlob?.game_variant || tournament?.variant || 'nlh'}
+                  expectedEntries={Number(estimatedEntries) || 50}
                 />
               </div>
             </div>

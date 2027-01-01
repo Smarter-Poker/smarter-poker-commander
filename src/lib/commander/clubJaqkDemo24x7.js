@@ -28,6 +28,7 @@ import {
   extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
+  readOutreachCookieToken,
   readTabGmTourProgress,
   markTabGmTourStepVisited,
   buildSelfServeTrialRegisterHref,
@@ -47,6 +48,7 @@ export {
   extractProspectContextFromQuery,
   resolveJaqkDemoSurfaceKey,
   mergeExploredDemoSurfaces,
+  readOutreachCookieToken,
   readTabGmTourProgress,
   markTabGmTourStepVisited,
   buildSelfServeTrialRegisterHref,
@@ -322,11 +324,6 @@ export async function notifyWorldHubCommanderTrialProvisioned({
   fetchImpl = globalThis.fetch,
   timeoutMs = 3500,
 } = {}) {
-  const cleanToken = typeof outreachToken === 'string' ? outreachToken.trim() : '';
-  if (!JAQK_OUTREACH_TOKEN_RE.test(cleanToken) || typeof fetchImpl !== 'function') {
-    return { ok: false };
-  }
-
   const parsedVenueId = Number(venueId);
   const cleanVenueId =
     Number.isInteger(parsedVenueId) && parsedVenueId > 0
@@ -334,6 +331,15 @@ export async function notifyWorldHubCommanderTrialProvisioned({
       : typeof venueId === 'string' && venueId.trim()
         ? stripInlineContactPii(venueId, 64)
         : null;
+  const hasRawToken =
+    outreachToken !== null && outreachToken !== undefined && String(outreachToken).trim() !== '';
+  const cleanToken = hasRawToken ? String(outreachToken).trim() : null;
+  if (hasRawToken && !JAQK_OUTREACH_TOKEN_RE.test(cleanToken)) {
+    return { ok: false };
+  }
+  if ((!cleanToken && !cleanVenueId) || typeof fetchImpl !== 'function') {
+    return { ok: false };
+  }
   const cleanOrg = stripInlineContactPii(organizationName, 140);
   const rawTier = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
   const cleanTier = ['home_game', 'charity', 'club'].includes(rawTier) ? rawTier : null;
@@ -732,6 +738,42 @@ export async function ensureClubJaqkDemoAccount(
 
   if (!demoUser?.id) {
     throw new Error('Club JAQK Sample Auth User Could Not Be Resolved');
+  }
+
+  // 3b. Prune any stray MFA/TOTP factors on the shared public demo@clubjaqk.com account
+  // so no visitor can lock out the 24/7 sample sandbox behind personal authenticator codes.
+  // Strictly guarded to demo@clubjaqk.com (never touches daniel@bekavactrading.com or real accounts).
+  if (
+    isClubJaqkDemoEmail(demoUser.email || JAQK_DEMO_EMAIL)
+    && String(demoUser.email || '').trim().toLowerCase() !== JAQK_REAL_OWNER_EMAIL
+    && typeof supabaseAdmin.auth?.admin?.mfa?.listFactors === 'function'
+    && typeof supabaseAdmin.auth?.admin?.mfa?.deleteFactor === 'function'
+  ) {
+    try {
+      const { data: mfaList, error: mfaListErr } = await supabaseAdmin.auth.admin.mfa.listFactors({
+        userId: demoUser.id,
+      });
+      if (!mfaListErr) {
+        const factors = Array.isArray(mfaList?.factors)
+          ? mfaList.factors
+          : Array.isArray(mfaList?.all)
+            ? mfaList.all
+            : [];
+        for (const factor of factors) {
+          if (!factor?.id) continue;
+          try {
+            await supabaseAdmin.auth.admin.mfa.deleteFactor({
+              id: factor.id,
+              userId: demoUser.id,
+            });
+          } catch (delErr) {
+            console.warn('[clubJaqkDemo24x7] demo MFA factor prune warning:', delErr?.message || delErr);
+          }
+        }
+      }
+    } catch (mfaErr) {
+      console.warn('[clubJaqkDemo24x7] demo MFA listFactors skipped:', mfaErr?.message || mfaErr);
+    }
   }
 
   // 4. Best-effort non-blocking profiles upsert

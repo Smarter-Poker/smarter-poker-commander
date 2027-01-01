@@ -37,6 +37,7 @@ import PlayingLevels from '../../src/components/commander/tournaments/PlayingLev
 import { library } from '../../src/components/commander/tournaments/templateCatalog';
 import gallery from '../../src/components/commander/tournaments/TemplateGallery.module.css';
 import BlindStructureEditor from '../../src/components/commander/tournaments/BlindStructureEditor';
+import { parseBlindStructureFlyer } from '../../src/lib/commander/blindStructurePasteParser';
 import {
     GAME_VARIANTS, TOURNAMENT_TYPES,
 } from '../../src/components/commander/tournaments/tournamentTemplates';
@@ -158,6 +159,7 @@ export default function TournamentSettingsPage() {
         buyin_fee: '0',
         starting_chips: '20000',
         bounty_amount: '',
+        guaranteed_pool: '',
         is_multi_day: false,
         total_days: '2',
         day_number: '1',
@@ -177,6 +179,7 @@ export default function TournamentSettingsPage() {
         buyin_amount: '100',
         buyin_fee: '20',
         bounty_amount: '',
+        guaranteed_pool: '',
         starting_chips: '15000',
         late_registration_levels: '6',
         max_entries: '',
@@ -269,10 +272,69 @@ export default function TournamentSettingsPage() {
         [proFormaInput]
     );
 
-    const parsedImport = useMemo(
-        () => (importRawText.trim() ? parseImportedBlindStructure(importRawText, { defaultDuration: 20 }) : null),
-        [importRawText]
-    );
+    const parsedImport = useMemo(() => {
+        if (!importRawText.trim()) return null;
+        const flyer = parseBlindStructureFlyer(importRawText, { fallbackDuration: 20 });
+        if (flyer.levels.length > 0) {
+            return {
+                ok: true,
+                levels: flyer.levels,
+                metadata: flyer.metadata,
+                playLevelCount: flyer.playLevelCount,
+                breakCount: flyer.breakCount,
+                warnings: flyer.warnings,
+            };
+        }
+        return parseImportedBlindStructure(importRawText, { defaultDuration: 20 });
+    }, [importRawText]);
+
+    const handleLaunchImportMetadata = useCallback((meta) => {
+        if (!meta || typeof meta !== 'object') return;
+        setLaunchForm((f) => {
+            const next = { ...f };
+            if (Number.isFinite(meta.buyinAmount) && meta.buyinAmount > 0) {
+                next.buyin_amount = String(meta.buyinAmount);
+                next.buyin_fee = String(Number.isFinite(meta.buyinFee) && meta.buyinFee >= 0 ? meta.buyinFee : 0);
+            } else if (Number.isFinite(meta.buyIn) && meta.buyIn > 0) {
+                next.buyin_amount = String(meta.buyIn);
+                next.buyin_fee = '0';
+            }
+            if (Number.isFinite(meta.startingStack) && meta.startingStack >= 100) {
+                next.starting_chips = String(meta.startingStack);
+            }
+            if (Number.isFinite(meta.lateRegLevels) && meta.lateRegLevels >= 1) {
+                next.late_registration_levels = meta.lateRegLevels;
+            }
+            if (Number.isFinite(meta.guarantee) && meta.guarantee > 0) {
+                next.guaranteed_pool = String(meta.guarantee);
+            }
+            return next;
+        });
+    }, []);
+
+    const handleTemplateImportMetadata = useCallback((meta) => {
+        if (!meta || typeof meta !== 'object') return;
+        setTplForm((f) => {
+            const next = { ...f };
+            if (Number.isFinite(meta.buyinAmount) && meta.buyinAmount > 0) {
+                next.buyin_amount = String(meta.buyinAmount);
+                next.buyin_fee = String(Number.isFinite(meta.buyinFee) && meta.buyinFee >= 0 ? meta.buyinFee : 0);
+            } else if (Number.isFinite(meta.buyIn) && meta.buyIn > 0) {
+                next.buyin_amount = String(meta.buyIn);
+                next.buyin_fee = '0';
+            }
+            if (Number.isFinite(meta.startingStack) && meta.startingStack >= 100) {
+                next.starting_chips = String(meta.startingStack);
+            }
+            if (Number.isFinite(meta.lateRegLevels) && meta.lateRegLevels >= 1) {
+                next.late_registration_levels = String(meta.lateRegLevels);
+            }
+            if (Number.isFinite(meta.guarantee) && meta.guarantee > 0) {
+                next.guaranteed_pool = String(meta.guarantee);
+            }
+            return next;
+        });
+    }, []);
 
     const importPreflight = useMemo(() => {
         if (!parsedImport?.ok) return null;
@@ -297,6 +359,8 @@ export default function TournamentSettingsPage() {
                     buyin_amount: Number(importBuyin) || 0,
                     buyin_fee: Number(importFee) || 0,
                     starting_chips: Number(importStartingChips) || 25000,
+                    ...(parsedImport.metadata?.lateRegLevels ? { late_registration_levels: parsedImport.metadata.lateRegLevels } : {}),
+                    ...(parsedImport.metadata?.guarantee ? { guaranteed_pool: parsedImport.metadata.guarantee } : {}),
                     raw_structure: importRawText,
                     blind_structure: parsedImport.levels,
                 }),
@@ -582,6 +646,7 @@ export default function TournamentSettingsPage() {
             buyin_fee: String(template.buyin_fee ?? 0),
             starting_chips: String(template.starting_chips ?? roomDefaults.starting_chips),
             bounty_amount: template.bounty_amount != null ? String(template.bounty_amount) : '',
+            guaranteed_pool: template.guaranteed_pool != null ? String(template.guaranteed_pool) : '',
             is_multi_day: Boolean(template.is_multi_day),
             total_days: String(template.total_days || 2),
             day_number: '1',
@@ -650,6 +715,9 @@ export default function TournamentSettingsPage() {
                 buyin_amount: buyinNum,
                 buyin_fee: feeNum,
                 starting_chips: chipsNum,
+                ...(launchForm.guaranteed_pool !== '' && Number(launchForm.guaranteed_pool) > 0
+                    ? { guaranteed_pool: Number(launchForm.guaranteed_pool) }
+                    : (launchTemplate.guaranteed_pool != null ? { guaranteed_pool: launchTemplate.guaranteed_pool } : {})),
                 scheduled_start: startDate.toISOString(),
                 blind_structure: launchForm.blind_structure,
                 break_schedule: launchTemplate.break_schedule || [],
@@ -787,6 +855,7 @@ export default function TournamentSettingsPage() {
             buyin_amount: String(seed?.buyin_amount ?? 100),
             buyin_fee: String(seed?.buyin_fee ?? 20),
             bounty_amount: seed?.bounty_amount != null ? String(seed.bounty_amount) : '',
+            guaranteed_pool: seed?.guaranteed_pool != null ? String(seed.guaranteed_pool) : '',
             starting_chips: String(seed?.starting_chips ?? roomDefaults.starting_chips),
             late_registration_levels: String(seed?.late_registration_levels ?? roomDefaults.late_registration_levels),
             max_entries: seed?.max_entries != null ? String(seed.max_entries) : '',
@@ -822,6 +891,7 @@ export default function TournamentSettingsPage() {
             buyin_amount: String(tpl.buyin_amount ?? 0),
             buyin_fee: String(tpl.buyin_fee ?? 0),
             bounty_amount: tpl.bounty_amount != null ? String(tpl.bounty_amount) : '',
+            guaranteed_pool: tpl.guaranteed_pool != null ? String(tpl.guaranteed_pool) : '',
             starting_chips: String(tpl.starting_chips ?? 15000),
             late_registration_levels: String(tpl.late_registration_levels ?? 6),
             max_entries: tpl.max_entries != null ? String(tpl.max_entries) : '',
@@ -888,6 +958,9 @@ export default function TournamentSettingsPage() {
                 buyin_amount: buyinNum,
                 buyin_fee: feeNum,
                 bounty_amount: tplForm.bounty_amount !== '' ? Number(tplForm.bounty_amount) : null,
+                ...(tplForm.guaranteed_pool !== '' && Number(tplForm.guaranteed_pool) > 0
+                    ? { guaranteed_pool: Number(tplForm.guaranteed_pool) }
+                    : {}),
                 starting_chips: chipsNum,
                 late_registration_levels: cutoff,
                 max_entries: tplForm.max_entries ? parseInt(tplForm.max_entries, 10) : null,
@@ -1481,7 +1554,23 @@ export default function TournamentSettingsPage() {
                             <textarea
                                 rows={7}
                                 value={importRawText}
-                                onChange={(e) => setImportRawText(e.target.value)}
+                                onChange={(e) => {
+                                    const nextRaw = e.target.value;
+                                    setImportRawText(nextRaw);
+                                    const meta = parseBlindStructureFlyer(nextRaw, { fallbackDuration: 20 }).metadata;
+                                    if (meta) {
+                                        if (Number.isFinite(meta.buyinAmount) && meta.buyinAmount > 0) {
+                                            setImportBuyin(String(meta.buyinAmount));
+                                            setImportFee(String(Number.isFinite(meta.buyinFee) && meta.buyinFee >= 0 ? meta.buyinFee : 0));
+                                        } else if (Number.isFinite(meta.buyIn) && meta.buyIn > 0) {
+                                            setImportBuyin(String(meta.buyIn));
+                                            setImportFee('0');
+                                        }
+                                        if (Number.isFinite(meta.startingStack) && meta.startingStack >= 100) {
+                                            setImportStartingChips(String(meta.startingStack));
+                                        }
+                                    }
+                                }}
                                 placeholder={"1,100,200,200,20\n2,200,400,400,20\nBreak 15m\n3,300,600,600,20"}
                                 className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-[#F2F7FF] text-xs font-mono"
                             />
@@ -1888,8 +1977,9 @@ export default function TournamentSettingsPage() {
                                     onChange={rows => setLaunchForm(f => ({ ...f, blind_structure: rows }))} />
                                 <BlindStructureEditor structure={launchForm.blind_structure}
                                     onChange={rows => setLaunchForm(f => ({ ...f, blind_structure: rows }))}
+                                    onImportMetadata={handleLaunchImportMetadata}
                                     startingChips={Number(launchForm.starting_chips) || Number(launchTemplate.starting_chips) || 0} lateRegLevels={Number(launchForm.late_registration_levels)}
-                                    gameVariant={launchForm.game_variant || launchTemplate.game_variant || 'nlh'} />
+                                    gameVariant={launchForm.variant || launchForm.game_variant || launchTemplate.game_variant || 'nlh'} />
                             </details>
                             <label className="block text-sm">Close Registration After Level (0 Closes At Start)
                                 <input id="event-cutoff" className="block w-full p-2 bg-[#132A42] rounded" type="number" min="0"
@@ -2218,6 +2308,7 @@ export default function TournamentSettingsPage() {
                                 <BlindStructureEditor
                                     structure={tplForm.blind_structure}
                                     onChange={(next) => setTplForm(f => ({ ...f, blind_structure: next }))}
+                                    onImportMetadata={handleTemplateImportMetadata}
                                     startingChips={Number(tplForm.starting_chips) || 0}
                                     lateRegLevels={Number(tplForm.late_registration_levels) || 0}
                                     gameVariant={tplForm.game_variant || 'nlh'}

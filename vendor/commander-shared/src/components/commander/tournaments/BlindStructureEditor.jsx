@@ -50,6 +50,8 @@ export default function BlindStructureEditor({
     onChange,
     onImportMetadata = null,
     initialTool = null,
+    openPasteRequest = 0,
+    initialToolRequest = 0,
     readOnly = false,
     startingChips = 0,
     lateRegLevels = 0,
@@ -58,7 +60,7 @@ export default function BlindStructureEditor({
     dealerBonusChips = 0,
 }) {
     const [editingIndex, setEditingIndex] = useState(null);
-    const [activeTool, setActiveTool] = useState(initialTool); // 'simulator' | 'reverse' | 'import' | null
+    const [activeTool, setActiveTool] = useState(() => (initialTool === 'paste' ? 'import' : initialTool)); // 'simulator' | 'reverse' | 'import' | null
     const [simEntries, setSimEntries] = useState(expectedEntries || 50);
     const [revTargetMinutes, setRevTargetMinutes] = useState(300);
     const [revPace, setRevPace] = useState('regular');
@@ -69,11 +71,13 @@ export default function BlindStructureEditor({
     useEffect(() => {
         if (initialTool) {
             setActiveTool(initialTool === 'paste' ? 'import' : initialTool);
+        } else if (openPasteRequest > 0 || initialToolRequest > 0) {
+            setActiveTool('import');
         }
-    }, [initialTool]);
+    }, [initialTool, openPasteRequest, initialToolRequest]);
 
     const pastePreview = useMemo(
-        () => (importText.trim() ? parseBlindStructureFlyer(importText, { defaultDuration: 20 }) : null),
+        () => (importText.trim() ? parseBlindStructureFlyer(importText, { fallbackDuration: 20 }) : null),
         [importText]
     );
 
@@ -203,7 +207,7 @@ export default function BlindStructureEditor({
     }
 
     function handleRunImport() {
-        const res = parseBlindStructureFlyer(importText, { defaultDuration: 20 });
+        const res = parseBlindStructureFlyer(importText, { fallbackDuration: 20 });
         if (res.levels.length > 0) {
             onChange(res.levels);
             if (typeof onImportMetadata === 'function' && res.metadata) {
