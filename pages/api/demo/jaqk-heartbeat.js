@@ -35,7 +35,8 @@ import {
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 export const OWNER_PROPOSAL_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-export const OWNER_PROPOSAL_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
+export const OWNER_PROPOSAL_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{16,64}$/i;
+export const OWNER_PROPOSAL_TOKEN_RE = OWNER_PROPOSAL_OUTREACH_TOKEN_RE;
 const DEFAULT_WORLD_HUB_ORIGIN = 'https://smarter.poker';
 
 function sanitizeProposalText(rawValue, maxLen) {

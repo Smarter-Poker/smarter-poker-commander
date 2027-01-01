@@ -16,6 +16,7 @@ import {
   CODE_LENGTH,
   findVerifiedTotpFactor,
   groupSecret,
+  isClubJaqkDemoPromptSession,
   normalizeCode,
   qrImageSrc,
   startTotpEnrolment,
@@ -24,7 +25,20 @@ import {
 import { SatinDialog } from '../shared/Satin';
 import s from './SecondFactor.module.css';
 
-export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSession = true, notLinked = false, onDone }) {
+function defaultLocalStore() {
+  try { return typeof window !== 'undefined' ? window.localStorage : null; } catch { return null; }
+}
+
+export default function SecondFactorDialog({
+  mfa,
+  purpose = 'step-up',
+  hasSession = true,
+  notLinked = false,
+  demoLocked = false,
+  store = defaultLocalStore(),
+  sessionUser = null,
+  onDone,
+}) {
   const [stage, setStage] = useState({ kind: 'loading' });
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -32,6 +46,7 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
   const finished = useRef(false);
   const codeRef = useRef(null);
   const stepUp = purpose === 'step-up';
+  const isDemoSession = Boolean(demoLocked) || isClubJaqkDemoPromptSession({ store, sessionUser });
 
   const finish = useCallback((token) => {
     if (finished.current) return;
@@ -40,19 +55,33 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
   }, [onDone]);
 
   const beginEnrolment = useCallback(async () => {
+    if (isDemoSession) {
+      setStage({
+        kind: 'demo-locked',
+        message: 'Two-Factor Enrollment Is Disabled On The Shared Sample Account.',
+      });
+      return;
+    }
     setBusy(true);
     setRefusal(null);
     setCode('');
     try {
-      setStage({ kind: 'enrol', enrolment: await startTotpEnrolment(mfa) });
+      setStage({ kind: 'enrol', enrolment: await startTotpEnrolment(mfa, Date.now, { store, sessionUser }) });
     } catch {
       setStage({ kind: 'failed', message: 'Two-Factor Setup Could Not Start. Try Again.' });
     } finally {
       setBusy(false);
     }
-  }, [mfa]);
+  }, [isDemoSession, mfa, sessionUser, store]);
 
   const load = useCallback(async () => {
+    if (isDemoSession) {
+      setStage({
+        kind: 'demo-locked',
+        message: 'Two-Factor Enrollment Is Disabled On The Shared Sample Account.',
+      });
+      return;
+    }
     if (notLinked) { setStage({ kind: 'not-linked' }); return; }
     if (!hasSession) { setStage({ kind: 'sign-in' }); return; }
     setStage({ kind: 'loading' });
@@ -64,7 +93,7 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
     } catch {
       setStage({ kind: 'failed', message: 'Could Not Read Your Two-Factor Status. Try Again.' });
     }
-  }, [mfa, stepUp, hasSession, notLinked, beginEnrolment]);
+  }, [isDemoSession, mfa, stepUp, hasSession, notLinked, beginEnrolment]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -127,6 +156,7 @@ export default function SecondFactorDialog({ mfa, purpose = 'step-up', hasSessio
         </div>
 
         {stage.kind === 'loading' && <p className={s.copy} role="status">Checking Your Two-Factor Status</p>}
+        {stage.kind === 'demo-locked' && <p className={s.refusal} role="alert">{stage.message}</p>}
         {stage.kind === 'failed' && <p className={s.refusal} role="alert">{stage.message}</p>}
         {stage.kind === 'offer' && (
           <p className={s.copy}>This Cage Or Staff Action Needs Two-Factor. Set It Up Once With Any Authenticator App, Then Your Action Continues.</p>

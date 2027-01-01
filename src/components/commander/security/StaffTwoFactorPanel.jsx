@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { supabase } from '../../../lib/supabase';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { readJson } from '../../../lib/commander/apiShape';
-import { findVerifiedTotpFactor } from '../../../lib/commander/secondFactor';
+import { findVerifiedTotpFactor, isClubJaqkDemoPromptSession } from '../../../lib/commander/secondFactor';
 import SecondFactorDialog from './SecondFactorDialog';
 import s from './SecondFactor.module.css';
 
@@ -21,10 +21,18 @@ function createAbortError() {
   return err;
 }
 
-async function readStatus(client, signal = undefined) {
+function defaultLocalStore() {
+  try { return typeof window !== 'undefined' ? window.localStorage : null; } catch { return null; }
+}
+
+async function readStatus(client, signal = undefined, store = defaultLocalStore()) {
   const { data } = await client.auth.getSession();
   if (signal?.aborted) throw createAbortError();
   const session = data?.session || null;
+  const demoLocked = isClubJaqkDemoPromptSession({ store, sessionUser: session?.user || null });
+  if (demoLocked) {
+    return { hasSession: Boolean(session), on: false, aal: null, required: false, linked: true, demoLocked: true };
+  }
   let on = false;
   let aal = null;
   if (session) {
@@ -43,10 +51,10 @@ async function readStatus(client, signal = undefined) {
     if (err?.name === 'AbortError') throw err;
     /* shown as Unknown */
   }
-  return { hasSession: Boolean(session), on, aal, required: rule.required, linked: rule.linked !== false };
+  return { hasSession: Boolean(session), on, aal, required: rule.required, linked: rule.linked !== false, demoLocked: false };
 }
 
-export default function StaffTwoFactorPanel({ client = supabase, read = readStatus }) {
+export default function StaffTwoFactorPanel({ client = supabase, read = readStatus, store = defaultLocalStore() }) {
   const [state, setState] = useState({ kind: 'loading' });
   const [dialog, setDialog] = useState(null);
   const [note, setNote] = useState(null);
@@ -57,14 +65,15 @@ export default function StaffTwoFactorPanel({ client = supabase, read = readStat
     const seq = ++reqSeqRef.current;
     const isCurrent = () => !validSignal?.aborted && seq === reqSeqRef.current;
     try {
-      const nextStatus = await read(client, validSignal);
+      const nextStatus = await read(client, validSignal, store);
       if (!isCurrent()) return;
-      setState({ kind: 'ready', status: nextStatus });
+      const demoLocked = Boolean(nextStatus?.demoLocked) || isClubJaqkDemoPromptSession({ store });
+      setState({ kind: 'ready', status: { ...nextStatus, demoLocked } });
     } catch (err) {
       if (err?.name === 'AbortError' || !isCurrent()) return;
       setState({ kind: 'failed' });
     }
-  }, [client, read]);
+  }, [client, read, store]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -119,10 +128,15 @@ export default function StaffTwoFactorPanel({ client = supabase, read = readStat
           {status.hasSession && !status.linked && (
             <p className={s.note}>Your Staff Profile Is Not Linked To A Smarter.Poker Account Yet. Ask The Owner Or A Manager To Link It.</p>
           )}
-          {status.hasSession && (!status.on || status.aal !== 'aal2') && (
+          {status.demoLocked && (
+            <p className={s.note} data-testid="demo-two-factor-disabled-note">
+              Two-Factor Enrollment Is Disabled On The Shared Sample Account.
+            </p>
+          )}
+          {!status.demoLocked && status.hasSession && (!status.on || status.aal !== 'aal2') && (
             <div className={s.actions}>
               {!status.on ? (
-                <button type="button" className="sd-button sd-primary" onClick={() => setDialog('enrol')}>Turn On Two-Factor</button>
+                <button type="button" className="sd-button sd-primary" onClick={() => { if (!status.demoLocked) setDialog('enrol'); }}>Turn On Two-Factor</button>
               ) : (
                 <button type="button" className="sd-button sd-primary" onClick={() => setDialog('step-up')}>Confirm This Sign In</button>
               )}
@@ -131,8 +145,8 @@ export default function StaffTwoFactorPanel({ client = supabase, read = readStat
           {note && <p className={s.note} role="status">{note}</p>}
         </>
       )}
-      {dialog && typeof document !== 'undefined' && createPortal(
-        <SecondFactorDialog mfa={client.auth.mfa} purpose={dialog} onDone={done} />,
+      {dialog && !status?.demoLocked && typeof document !== 'undefined' && createPortal(
+        <SecondFactorDialog mfa={client.auth.mfa} purpose={dialog} store={store} onDone={done} />,
         document.body
       )}
     </section>
