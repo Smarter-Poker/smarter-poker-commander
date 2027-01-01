@@ -31,7 +31,7 @@ const FLYER_STACK_LINE_RE =
   /\b(?:starting\s+(?:stack|chips)|start\s+stack|chip\s+stack|starting\s+bankroll)\b/i;
 
 const FLYER_DURATION_HEADER_RE =
-  /^\s*(?:\d+\s*(?:min|mins|minute|minutes)\s+(?:blind\s+)?(?:levels?|blinds?|rounds?)|(?:blind\s+)?(?:levels?|blinds?)\s*[:\-]\s*\d+\s*(?:min|mins|minute|minutes))\s*$/i;
+  /^\s*(?:\d+\s*(?:min|mins|minute|minutes)\s+(?:blind\s+)?(?:levels?|blinds?|rounds?)|(?:blind\s+)?(?:levels?|blinds?|rounds?)\s*[:\-]\s*\d+\s*(?:min|mins|minute|minutes))\s*$/i;
 
 const FLYER_LATE_REG_LINE_RE =
   /\b(?:late\s+reg(?:istration)?|reg(?:istration)?\s+(?:closes?|ends?))\b/i;
@@ -217,13 +217,15 @@ export function extractBlindSheetMetadata(rawText) {
       }
     }
 
-    // Flyer-wide level duration hint: "20 Minute Levels", "15 Min Blind Levels"
-    if (
-      metadata.defaultDurationMinutes === null
-      && /\b(\d{1,3})\s*(?:min|mins|minute|minutes)\s+(?:blind\s+)?(?:levels?|blinds?|rounds?)\b/i.test(line)
-    ) {
-      const m = line.match(/\b(\d{1,3})\s*(?:min|mins|minute|minutes)\s+(?:blind\s+)?(?:levels?|blinds?|rounds?)\b/i);
-      const dur = m ? parseInt(m[1], 10) : 0;
+    // Flyer-wide level duration hint: "20 Minute Levels", "15 Min Blind Levels", "Blind Levels: 30 Min"
+    if (metadata.defaultDurationMinutes === null) {
+      const durBeforeMatch = line.match(
+        /\b(\d{1,3})\s*(?:min|mins|minute|minutes)\s+(?:blind\s+)?(?:levels?|blinds?|rounds?)\b/i,
+      );
+      const durAfterMatch = line.match(
+        /\b(?:blind\s+)?(?:levels?|blinds?|rounds?)\s*[:\-]\s*(\d{1,3})\s*(?:min|mins|minute|minutes)\b/i,
+      );
+      const dur = parseInt(durBeforeMatch?.[1] || durAfterMatch?.[1] || '0', 10);
       if (dur >= 3 && dur <= 180) {
         metadata.defaultDurationMinutes = dur;
       }
@@ -235,11 +237,15 @@ export function extractBlindSheetMetadata(rawText) {
 
 function buildPlayingRow(levelNumber, sb, bb, ante, durationMinutes, extras = null) {
   const dur = Math.max(1, Math.round(Number(durationMinutes) || 20));
+  const cleanSb = Math.round(Number(sb));
+  const cleanBb = Math.round(Number(bb));
+  const rawAnte = Math.max(0, Math.round(Number(ante) || 0));
+  const cappedAnte = cleanBb > 0 ? Math.min(rawAnte, cleanBb) : rawAnte;
   return {
     level: levelNumber,
-    small_blind: Math.round(Number(sb)),
-    big_blind: Math.round(Number(bb)),
-    ante: Math.max(0, Math.round(Number(ante) || 0)),
+    small_blind: cleanSb,
+    big_blind: cleanBb,
+    ante: cappedAnte,
     duration: dur,
     duration_minutes: dur,
     is_break: false,
@@ -324,14 +330,47 @@ function tryParseJsonStructure(trimmed, defaultDuration) {
   }
 }
 
+function isLikelyPlayingLevelLine(line) {
+  if (/^\s*\|?\s*(?:level|lvl|round|rnd)\s*#?\s*\d+\b/i.test(line)) {
+    return true;
+  }
+  // Blind pair such as "300/600" or "1,000/2,000" or "1K/2K" (exclude currency "$125/$25")
+  if (/(?:^|[^$\w])\d[\d,kKmM]*\s*\/\s*\d[\d,kKmM]*\b/.test(line)) {
+    return true;
+  }
+  return false;
+}
+
+function isLikelyBreakScheduleLine(line) {
+  if (BREAK_EVERY_NOTE_RE.test(line)) return false;
+  if (
+    /^\s*\|?\s*(?:[\-=*_]+\s*)?(?:dinner\s+break|color[\s-]*up\s+break|colour[\s-]*up\s+break|chip\s+race\s+break|break|bag\s*&\s*tag|bag\s+and\s+tag|end\s+of\s+day)\b/i.test(
+      line,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\bbreak\b/i.test(line)
+    && (
+      /\b(?:dinner|(?:color|colour)[\s-]*up|chip\s+race|bag\s*&\s*tag|bag\s+and\s+tag)\b/i.test(line)
+      || parseDurationToken(line, null) !== null
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function isNonLevelFlyerLine(line) {
   if (HEADER_ROW_RE.test(line)) return true;
   if (CALENDAR_DATE_LINE_RE.test(line)) return true;
   if (BREAK_EVERY_NOTE_RE.test(line)) return true;
   if (FLYER_DURATION_HEADER_RE.test(line)) return true;
   if (FLYER_STACK_LINE_RE.test(line)) return true;
-  if (FLYER_MONEY_LINE_RE.test(line)) return true;
-  if (FLYER_LATE_REG_LINE_RE.test(line) && !/\d+\s*[/\-]\s*\d+/.test(line)) return true;
+  const isScheduleRow = isLikelyPlayingLevelLine(line) || isLikelyBreakScheduleLine(line);
+  if (FLYER_MONEY_LINE_RE.test(line) && !isScheduleRow) return true;
+  if (FLYER_LATE_REG_LINE_RE.test(line) && !isScheduleRow && !/\d+\s*[/\-]\s*\d+/.test(line)) return true;
   if (SATELLITE_RATIO_LINE_RE.test(line)) return true;
   if (TIME_OF_DAY_ONLY_RE.test(line) && !/\b(?:level|lvl|round)\b/i.test(line)) return true;
   // Separator lines like "--------" or "========"
@@ -400,8 +439,15 @@ function parseColumnsIntoPlayingRow(rawCols, nextLevelNumber, defaultDuration, i
     const bb = parts[1];
     if (!(sb > 0 && bb >= sb)) return null;
 
-    let ante = parts.length >= 3 && parts[2] !== null ? parts[2] : null;
+    let ante = null;
     let dur = null;
+    if (parts.length >= 3 && parts[2] !== null) {
+      if (parts[2] <= bb) {
+        ante = parts[2];
+      } else if (parts[2] >= 5 && parts[2] <= 180) {
+        dur = parts[2];
+      }
+    }
 
     for (let i = slashIdx + 1; i < cols.length; i += 1) {
       const col = cols[i];
@@ -411,8 +457,12 @@ function parseColumnsIntoPlayingRow(rawCols, nextLevelNumber, defaultDuration, i
       }
       if (ante === null) {
         const parsedAnte = parseBlindChipValue(col);
-        if (parsedAnte !== null && parsedAnte <= bb * 2) {
+        if (parsedAnte !== null && parsedAnte <= bb) {
           ante = parsedAnte;
+          continue;
+        }
+        if (dur === null && parsedAnte !== null && parsedAnte > bb && parsedAnte >= 5 && parsedAnte <= 180) {
+          dur = parsedAnte;
           continue;
         }
       }
@@ -442,7 +492,7 @@ function parseColumnsIntoPlayingRow(rawCols, nextLevelNumber, defaultDuration, i
     const anteVal = parseBlindChipValue(cols[3]);
     const dur = parseDurationToken(cols[4], defaultDuration);
     if (sb > 0 && bb >= sb) {
-      const ante = anteVal !== null ? anteVal : isBbaHint ? bb : 0;
+      const ante = anteVal !== null ? Math.min(anteVal, bb) : isBbaHint ? bb : 0;
       return buildPlayingRow(nextLevelNumber, sb, bb, ante, dur);
     }
   }
@@ -454,7 +504,7 @@ function parseColumnsIntoPlayingRow(rawCols, nextLevelNumber, defaultDuration, i
     const lastDur = parseDurationToken(cols[3], null);
     const c3Chip = parseBlindChipValue(cols[3]);
 
-    // Case A: [level, sb, bb, duration] e.g. "1, 100, 200, 20" or "1  100  200  20 min"
+    // Case A: [level, sb, bb, duration] e.g. "1, 100, 200, 20", "1, 10, 20, 30", or "1  100  200  20 min"
     const looksLikeLevelFirst =
       firstNum !== null
       && firstNum >= 1
@@ -465,7 +515,13 @@ function parseColumnsIntoPlayingRow(rawCols, nextLevelNumber, defaultDuration, i
       && c2 !== null
       && c2 >= c1;
 
-    if (looksLikeLevelFirst && (lastHasMinUnit || (lastDur !== null && lastDur <= 120 && lastDur < c2))) {
+    if (
+      looksLikeLevelFirst
+      && (
+        lastHasMinUnit
+        || (lastDur !== null && lastDur <= 180 && (lastDur < c2 || (lastDur > c2 && lastDur >= 5)))
+      )
+    ) {
       const ante = isBbaHint ? c2 : 0;
       return buildPlayingRow(nextLevelNumber, c1, c2, ante, lastDur || defaultDuration);
     }
@@ -476,7 +532,7 @@ function parseColumnsIntoPlayingRow(rawCols, nextLevelNumber, defaultDuration, i
     }
 
     // Case C: [sb, bb, ante, duration] e.g. "100, 200, 200, 15"
-    if (firstNum !== null && firstNum > 0 && c1 !== null && c1 >= firstNum && c2 !== null && c2 <= c1 * 2) {
+    if (firstNum !== null && firstNum > 0 && c1 !== null && c1 >= firstNum && c2 !== null && c2 <= c1) {
       return buildPlayingRow(nextLevelNumber, firstNum, c1, c2, lastDur || defaultDuration);
     }
   }
@@ -527,11 +583,18 @@ function parseFreeformPlayingLine(line, nextLevelNumber, defaultDuration, isBbaH
   if (tripleMatch) {
     const sb = parseBlindChipValue(tripleMatch[1]);
     const bb = parseBlindChipValue(tripleMatch[3]);
-    const ante = parseBlindChipValue(tripleMatch[4]);
-    if (sb > 0 && bb >= sb && ante !== null && ante <= bb * 2) {
+    const thirdVal = parseBlindChipValue(tripleMatch[4]);
+    if (sb > 0 && bb >= sb && thirdVal !== null) {
       const remainder = stripped.slice(tripleMatch.index + tripleMatch[0].length);
-      const dur = parseDurationToken(remainder, defaultDuration);
-      return buildPlayingRow(nextLevelNumber, sb, bb, ante, dur);
+      if (thirdVal <= bb) {
+        const dur = parseDurationToken(remainder, defaultDuration);
+        return buildPlayingRow(nextLevelNumber, sb, bb, thirdVal, dur);
+      }
+      const explicitDur = parseDurationToken(remainder, null);
+      if (explicitDur === null && thirdVal >= 5 && thirdVal <= 180) {
+        return buildPlayingRow(nextLevelNumber, sb, bb, isBbaHint ? bb : 0, thirdVal);
+      }
+      return buildPlayingRow(nextLevelNumber, sb, bb, isBbaHint ? bb : 0, explicitDur ?? defaultDuration);
     }
   }
 
@@ -552,29 +615,68 @@ function parseFreeformPlayingLine(line, nextLevelNumber, defaultDuration, isBbaH
     const afterBlinds = stripped.slice(pairMatch.index + pairMatch[0].length);
 
     let ante = null;
+    let consumedParenText = null;
+    let inferredParenDuration = null;
+
     if (/\b(?:no\s+ante|ante\s*[:=]?\s*(?:0|none|-))\b/i.test(afterBlinds)) {
       ante = 0;
     } else {
-      const parenMatch = afterBlinds.match(/\(\s*(?:(?:bba|ante)\s*[:=]?\s*)?(\$?\d[\d,.]*\s*[kKmM]?|-)\s*\)/i);
-      const namedAnteMatch = afterBlinds.match(/\b(?:bb\s*ante|bba|ante)\s*[:=]?\s*(\$?\d[\d,.]*\s*[kKmM]?)\b/i);
-      if (parenMatch) {
-        const candidate = parseBlindChipValue(parenMatch[1]);
-        if (candidate !== null && candidate <= bb * 2) {
+      const parenMatch = afterBlinds.match(
+        /\(\s*((?:bb\s*ante|bba|ante)\s*[:=]?\s*)?(\$?\d[\d,.]*\s*[kKmM]?|-)\s*\)/i,
+      );
+      const namedAnteMatch = afterBlinds.match(
+        /\b(?:bb\s*ante|bba|ante)\s*[:=]?\s*(\$?\d[\d,.]*\s*[kKmM]?)\b/i,
+      );
+      const parenRawVal = parenMatch ? String(parenMatch[2] || '').trim() : '';
+      const parenLooksLikeMinutesUnit =
+        !parenMatch?.[1] && /^\d+\s*m$/i.test(parenRawVal) && /m$/.test(parenRawVal);
+
+      if (parenMatch && !parenLooksLikeMinutesUnit) {
+        const hasExplicitAnteKeyword = Boolean(parenMatch[1]);
+        const candidate = parseBlindChipValue(parenMatch[2]);
+        if (candidate !== null && candidate <= bb) {
           ante = candidate;
+          consumedParenText = parenMatch[0];
+        } else if (candidate !== null && candidate > bb) {
+          consumedParenText = parenMatch[0];
+          if (hasExplicitAnteKeyword) {
+            ante = bb;
+          } else if (candidate >= 5 && candidate <= 180) {
+            inferredParenDuration = candidate;
+          }
         }
       } else if (namedAnteMatch) {
         const candidate = parseBlindChipValue(namedAnteMatch[1]);
-        if (candidate !== null && candidate <= bb * 2) {
-          ante = candidate;
+        if (candidate !== null) {
+          ante = candidate <= bb ? candidate : bb;
         }
-      } else if (/\bbba\b/i.test(afterBlinds) || isBbaHint) {
+      }
+
+      if (ante === null && (/\bbba\b/i.test(afterBlinds) || isBbaHint)) {
         ante = bb;
       }
     }
 
-    // Remove the matched parenthetical ante before searching for duration so "(20)" isn't misread
-    const withoutAnteParen = afterBlinds.replace(/\(\s*(?:(?:bba|ante)\s*[:=]?\s*)?(?:\$?\d[\d,.]*\s*[kKmM]?|-)\s*\)/i, ' ');
-    const dur = parseDurationToken(withoutAnteParen, defaultDuration);
+    // Remove only the consumed parenthetical token before searching for duration
+    const withoutConsumedParen = consumedParenText
+      ? afterBlinds.replace(consumedParenText, ' ')
+      : afterBlinds;
+    let dur = parseDurationToken(withoutConsumedParen, null);
+    if (dur === null) {
+      const trailingBareInt = withoutConsumedParen.match(/^[\s\-:|,]*(\d{1,3})\s*$/);
+      if (trailingBareInt) {
+        const mins = parseInt(trailingBareInt[1], 10);
+        if (mins >= 5 && mins <= 180) {
+          dur = mins;
+        }
+      }
+    }
+    if (dur === null && inferredParenDuration !== null) {
+      dur = inferredParenDuration;
+    }
+    if (dur === null) {
+      dur = defaultDuration;
+    }
 
     return buildPlayingRow(nextLevelNumber, sb, bb, ante !== null ? ante : 0, dur);
   }
@@ -598,11 +700,19 @@ export function parseBlindStructureText(rawText, options = {}) {
 export function parseBlindStructureFlyer(rawText, options = {}) {
   const warnings = [];
   const metadata = extractBlindSheetMetadata(rawText);
-  const explicitDefault = Number(options?.defaultDuration ?? options?.defaultDurationMinutes);
+  const rawOptionDefault = Number(
+    options?.defaultDuration ?? options?.defaultDurationMinutes ?? options?.fallbackDuration,
+  );
+  const fallbackDuration =
+    Number.isFinite(rawOptionDefault) && rawOptionDefault >= 1
+      ? Math.round(rawOptionDefault)
+      : 20;
   const defaultDuration =
-    Number.isFinite(explicitDefault) && explicitDefault >= 1
-      ? Math.round(explicitDefault)
-      : metadata.defaultDurationMinutes || 20;
+    options?.forceDefaultDuration === true
+    && Number.isFinite(rawOptionDefault)
+    && rawOptionDefault >= 1
+      ? Math.round(rawOptionDefault)
+      : metadata.defaultDurationMinutes || fallbackDuration;
   const isBbaHint = Boolean(options?.defaultBba) || metadata.isBbaHint;
 
   if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {

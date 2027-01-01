@@ -189,6 +189,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [openPasteTool, setOpenPasteTool] = useState(null);
+  const [openPasteRequest, setOpenPasteRequest] = useState(0);
 
   const filteredTemplates = useMemo(
     () => filterTournamentTemplates(TOURNAMENT_TEMPLATES, {
@@ -323,6 +324,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setTargetEventName('');
     setMilestoneChipTarget('');
     setOpenPasteTool(null);
+    setOpenPasteRequest(0);
     setStep(2);
   }
 
@@ -330,6 +332,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     startFromScratch();
     setShowBlinds(true);
     setOpenPasteTool('paste');
+    setOpenPasteRequest((n) => n + 1);
   }
 
   function handleImportedSheetMetadata(meta) {
@@ -559,6 +562,8 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setPrintCageReceipt(true);
     setError(null);
     setShowBlinds(false);
+    setOpenPasteTool(null);
+    setOpenPasteRequest(0);
   }
 
   if (!isOpen) return null;
@@ -1400,6 +1405,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   onClick={() => {
                     setShowBlinds(true);
                     setOpenPasteTool('paste');
+                    setOpenPasteRequest((n) => n + 1);
                   }}
                   className="px-3 py-3 bg-[#1054AE]/25 hover:bg-[#1054AE]/40 border border-[#1054AE] rounded-lg text-xs font-bold text-[#F2F7FF] transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
@@ -1414,6 +1420,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                     onChange={setBlindStructure}
                     onImportMetadata={handleImportedSheetMetadata}
                     initialTool={openPasteTool}
+                    openPasteRequest={openPasteRequest}
                     readOnly={false}
                     startingChips={startingChips}
                     lateRegLevels={lateRegLevels}

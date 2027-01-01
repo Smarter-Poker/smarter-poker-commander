@@ -16,6 +16,11 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { escapeHtml as sharedEscapeHtml } from '../../../src/lib/commander/reportExport';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  JAQK_OUTREACH_TOKEN_RE,
+  readOutreachCookieToken,
+  recordJaqkOutreachDemoEngagement,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 function escapeHtml(raw) {
   return sharedEscapeHtml(raw);
@@ -35,6 +40,7 @@ function getSupabase() {
 const ONBOARDING_TEXT_LIMITS = Object.freeze({
   venueName: 120, contactName: 120, email: 254, phone: 40, city: 80, state: 40,
   currentSystem: 120, notes: 2000, promoCode: 40, tableCount: 20, preferredTheme: 16,
+  outreachToken: 80,
 });
 export function onboardingFieldError(b) {
   for (const [key, max] of Object.entries(ONBOARDING_TEXT_LIMITS)) {
@@ -113,6 +119,7 @@ export default async function handler(req, res) {
       notes,
       promoCode,
       preferredTheme,
+      outreachToken: rawBodyOutreachToken,
     } = req.body || {};
 
     if (!venueName || !contactName || !email || !phone || !city || !state) {
@@ -250,6 +257,32 @@ export default async function handler(req, res) {
         } catch (emailError) {
           console.warn('Failed to send emails:', emailError);
         }
+      }
+
+      const trimmedBodyOutreach =
+        typeof rawBodyOutreachToken === 'string' ? rawBodyOutreachToken.trim() : '';
+      const rawCookieHeader =
+        typeof req.headers?.cookie === 'string'
+          ? req.headers.cookie
+          : Array.isArray(req.headers?.cookie)
+            ? req.headers.cookie.join('; ')
+            : '';
+      const cookieOutreachToken = rawCookieHeader ? readOutreachCookieToken(rawCookieHeader) : '';
+      const resolvedOutreachToken =
+        trimmedBodyOutreach && JAQK_OUTREACH_TOKEN_RE.test(trimmedBodyOutreach)
+          ? trimmedBodyOutreach
+          : cookieOutreachToken && JAQK_OUTREACH_TOKEN_RE.test(cookieOutreachToken)
+            ? cookieOutreachToken
+            : null;
+      if (resolvedOutreachToken) {
+        await recordJaqkOutreachDemoEngagement({
+          outreachToken: resolvedOutreachToken,
+          surface: 'trial_started',
+          hubOrigin:
+            process.env.WORLD_HUB_ORIGIN
+            || process.env.NEXT_PUBLIC_WORLD_HUB_ORIGIN
+            || 'https://smarter.poker',
+        }).catch(() => null);
       }
 
       return res.status(200).json({

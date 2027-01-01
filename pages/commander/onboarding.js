@@ -318,10 +318,13 @@ export default function VenueOnboardingPage() {
     }
 
     try {
+      const requestPayload = resolvedOutreachToken
+        ? { ...formData, outreachToken: resolvedOutreachToken }
+        : formData;
       const res = await commanderFetch('/api/commander/onboarding/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(requestPayload),
       });
 
       const data = await res.json().catch(() => ({}));

@@ -78,7 +78,7 @@ export const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
 export const JAQK_OWNER_EMAIL = 'daniel@bekavactrading.com';
 export const COLLAPSED_STORAGE_KEY = 'jaqk_demo_bar_collapsed';
 export const OWNER_PROPOSAL_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-export const OWNER_PROPOSAL_TOKEN_RE = /^ao_[0-9a-f]{20,40}$/i;
+export const OWNER_PROPOSAL_TOKEN_RE = /^ao_[0-9a-f]{16,64}$/i;
 export const DEFAULT_WORLD_HUB_ORIGIN = 'https://smarter.poker';
 
 export const SETUP_CALL_SLOTS = Object.freeze([
@@ -306,7 +306,7 @@ export function evaluateDemoBarVisibility(pathname) {
   return demoFlag || staffEmail === JAQK_DEMO_EMAIL || staff.is_demo === true;
 }
 
-function readSavedCollapsedState(pathname) {
+export function readSavedCollapsedState(pathname) {
   if (typeof window === 'undefined') return false;
   try {
     const localVal = window.localStorage?.getItem(COLLAPSED_STORAGE_KEY);
@@ -322,7 +322,14 @@ function readSavedCollapsedState(pathname) {
   } catch {
     /* ignore sessionStorage restriction */
   }
-  return Boolean(pathname && pathname.startsWith('/commander/displays/'));
+  return Boolean(
+    pathname
+    && (
+      pathname.startsWith('/commander/displays/')
+      || pathname === '/commander/tv'
+      || pathname.startsWith('/commander/tv/')
+    ),
+  );
 }
 
 function persistCollapsedState(nextValue) {
@@ -356,6 +363,7 @@ export default function ClubJaqkDemoSandboxBar() {
     allExplored: false,
   }));
   const [showGmTour, setShowGmTour] = useState(false);
+  const [showShiftTryout, setShowShiftTryout] = useState(false);
   const [copiedTrialLink, setCopiedTrialLink] = useState(false);
   const [showOwnerProposal, setShowOwnerProposal] = useState(false);
   const [proposalMode, setProposalMode] = useState('proposal');
@@ -454,11 +462,21 @@ export default function ClubJaqkDemoSandboxBar() {
 
   const toggleCollapsed = useCallback((nextValue) => {
     if (nextValue) {
+      setShowShiftTryout(false);
       setShowGmTour(false);
       setShowOwnerProposal(false);
     }
     setCollapsed(nextValue);
     persistCollapsedState(nextValue);
+  }, []);
+
+  const handleShiftTryoutOpenChange = useCallback((nextOpen) => {
+    setShowShiftTryout(nextOpen);
+    if (nextOpen) {
+      setShowGmTour(false);
+      setShowOwnerProposal(false);
+      setProposalError(null);
+    }
   }, []);
 
   const openOwnerProposalPopover = useCallback((initialMode = 'proposal') => {
@@ -469,6 +487,7 @@ export default function ClubJaqkDemoSandboxBar() {
     setProposalOrgName((prev) => prev || prefill.organizationName);
     setProposalTables((prev) => prev || prefill.pokerTables);
     setProposalError(null);
+    setShowShiftTryout(false);
     setShowGmTour(false);
     setShowOwnerProposal(true);
     setTimeout(() => {
@@ -506,6 +525,10 @@ export default function ClubJaqkDemoSandboxBar() {
         setShowGmTour(false);
         return;
       }
+      if (showShiftTryout) {
+        setShowShiftTryout(false);
+        return;
+      }
       if (showInlineMirrorEmail) {
         setShowInlineMirrorEmail(false);
         return;
@@ -514,7 +537,7 @@ export default function ClubJaqkDemoSandboxBar() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, collapsed, showOwnerProposal, showGmTour, showInlineMirrorEmail, toggleCollapsed]);
+  }, [visible, collapsed, showOwnerProposal, showGmTour, showShiftTryout, showInlineMirrorEmail, toggleCollapsed]);
 
   const submitCustomMirrorRequest = useCallback(
     async (explicitEmail = null) => {
@@ -865,46 +888,52 @@ export default function ClubJaqkDemoSandboxBar() {
           </div>
         )}
 
-        {/* Single sleek horizontal row: badge + horizontally scrollable surface pills + actions + explicit Hide toggle */}
-        <div className="flex flex-nowrap items-center gap-2">
-          {/* Left Compact Identity Badge */}
-          <div className="hidden md:flex shrink-0 items-center gap-1.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-[11px] font-extrabold tracking-wider text-blue-300 whitespace-nowrap">
-              <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse" aria-hidden="true" />
-              <span>JAQK 24/7</span>
-            </span>
-            <span className="rounded-md border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px] font-mono font-bold text-blue-300 whitespace-nowrap">
-              PIN: 1234
-            </span>
+        {/* Responsive 2-tier mobile/tablet dock & single-row desktop dock: 8-surface <nav> never collapses to 0px and Hide stays pinned in viewport */}
+        <div className="flex flex-col gap-1.5 xl:flex-row xl:items-center xl:gap-2">
+          {/* Tier 1: Compact Identity Badge + 8-Surface Horizontal Strip */}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="hidden md:flex shrink-0 items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-[11px] font-extrabold tracking-wider text-blue-300 whitespace-nowrap">
+                <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse" aria-hidden="true" />
+                <span>JAQK 24/7</span>
+              </span>
+              <span className="rounded-md border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px] font-mono font-bold text-blue-300 whitespace-nowrap">
+                PIN: 1234
+              </span>
+            </div>
+
+            <nav
+              aria-label="Sample Poker Room Surfaces"
+              className="flex min-w-[180px] flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5"
+              style={{ scrollbarWidth: 'none' }}
+            >
+              {DEMO_SURFACES.map(({ label, href, Icon }) => {
+                const isActive = router.pathname === href;
+                return (
+                  <Link
+                    key={href}
+                    href={href}
+                    className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'border-blue-400 bg-blue-500/20 text-white'
+                        : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                    <span>{label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
           </div>
 
-          {/* Center 8-Surface Horizontal Strip (scrolls smoothly on smaller viewports instead of wrapping into 3 rows) */}
-          <nav
-            aria-label="Sample Poker Room Surfaces"
-            className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5"
-            style={{ scrollbarWidth: 'none' }}
-          >
-            {DEMO_SURFACES.map(({ label, href, Icon }) => {
-              const isActive = router.pathname === href;
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
-                    isActive
-                      ? 'border-blue-400 bg-blue-500/20 text-white'
-                      : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
-                  <span>{label}</span>
-                </Link>
-              );
-            })}
-          </nav>
-
-          {/* Right Reset + Custom Mirror + 60-Second GM Guided Tour & Self-Serve Trial Strip + CTA + Labeled Collapse Button */}
-          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+          {/* Tier 2: Horizontally Scrollable Action Strip + Pinned Hide Collapse Button */}
+          <div className="flex min-w-0 items-center justify-between gap-1.5 xl:max-w-[58%] 2xl:max-w-none">
+            <div
+              data-testid="jaqk-demo-actions-strip"
+              className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5"
+              style={{ scrollbarWidth: 'none' }}
+            >
             <button
               type="button"
               onClick={handleResetFloor}
@@ -999,6 +1028,8 @@ export default function ClubJaqkDemoSandboxBar() {
                 selfServeTrialHref={selfServeTrialHref}
                 useInMyRoomHref={buildUseInMyRoomHref(prospectCtx)}
                 onOpenSetupBooking={() => openOwnerProposalPopover('book')}
+                open={showShiftTryout}
+                onOpenChange={handleShiftTryoutOpenChange}
               />
 
               <div className="relative inline-flex shrink-0 items-center">
@@ -1006,7 +1037,9 @@ export default function ClubJaqkDemoSandboxBar() {
                   type="button"
                   data-testid="jaqk-gm-tour-toggle"
                   onClick={() => {
+                    setShowShiftTryout(false);
                     setShowOwnerProposal(false);
+                    setProposalError(null);
                     setShowGmTour((prev) => !prev);
                   }}
                   aria-expanded={showGmTour}
@@ -1025,7 +1058,7 @@ export default function ClubJaqkDemoSandboxBar() {
                 {showGmTour && (
                   <div
                     data-testid="jaqk-gm-tour-popover"
-                    className="absolute bottom-full right-0 mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                    className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-72 max-w-[calc(100vw-1.5rem)] z-[9995] rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
                   >
                     <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
                       <div>
@@ -1190,7 +1223,7 @@ export default function ClubJaqkDemoSandboxBar() {
                 {showOwnerProposal && (
                   <div
                     data-testid="jaqk-owner-proposal-popover"
-                    className="absolute bottom-full right-0 mb-2 w-72 sm:w-80 rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                    className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-80 max-w-[calc(100vw-1.5rem)] z-[9995] rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
                   >
                     <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
                       <div>
@@ -1448,6 +1481,7 @@ export default function ClubJaqkDemoSandboxBar() {
               <span>Use In My Room</span>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
+            </div>
 
             <button
               type="button"

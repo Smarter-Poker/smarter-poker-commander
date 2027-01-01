@@ -849,3 +849,471 @@ describe('5. Phase 19 Static Guardrails (Bundle Isolation, Same-Origin CORS Brid
     expect(w2Src).not.toContain("expires_at: '2027-01-01T00:00:00.000Z'");
   });
 });
+
+describe('6. Phase 20 Forensic Hardening (#214, #215, #216, #217)', () => {
+  it('#214: prioritizes flyer header duration hints, preserves Rebuy/Add-On annotated levels & breaks, caps ante <= bb, and re-opens paste drawer on openPasteRequest increment', () => {
+    const flyer = [
+      '$150 Buy-In ($125 + $25) | 25,000 Starting Stack',
+      '15 Minute Blind Levels',
+      'Level 1: 10/20 (30)',
+      'Level 2: 100/200',
+      'Level 3: 200/400 (400) - Last Rebuy / Add-On',
+      'Break - 15 Min (Color Up 100s & End Of Rebuy / Add-On)',
+      'Level 4: 300/600 Ante 900',
+    ].join('\n');
+
+    const parsed = parseBlindStructureFlyer(flyer, { defaultDuration: 20 });
+    expect(parsed.metadata.defaultDurationMinutes).toBe(15);
+    expect(parsed.playLevelCount).toBe(4);
+    expect(parsed.breakCount).toBe(1);
+
+    // L1: (30) > bb=20 without ante keyword -> duration 30, ante 0
+    expect(parsed.levels[0]).toMatchObject({
+      level: 1,
+      small_blind: 10,
+      big_blind: 20,
+      ante: 0,
+      duration: 30,
+      is_break: false,
+    });
+    // L2: unannotated row inherits 15m from flyer header, NOT 20m fallback!
+    expect(parsed.levels[1]).toMatchObject({
+      level: 2,
+      small_blind: 100,
+      big_blind: 200,
+      ante: 0,
+      duration: 15,
+      is_break: false,
+    });
+    // L3 & Break mentioning Rebuy / Add-On are preserved, never dropped by FLYER_MONEY_LINE_RE
+    expect(parsed.levels[2]).toMatchObject({
+      level: 3,
+      small_blind: 200,
+      big_blind: 400,
+      ante: 400,
+      duration: 15,
+      is_break: false,
+    });
+    expect(parsed.levels[3]).toMatchObject({
+      is_break: true,
+      duration: 15,
+      color_up: 100,
+      label: 'Break + Color Up 100s',
+    });
+    // L4: explicit Ante 900 > bb 600 clamped to 600 so structureValidation passes
+    expect(parsed.levels[4]).toMatchObject({
+      level: 4,
+      small_blind: 300,
+      big_blind: 600,
+      ante: 600,
+      duration: 15,
+    });
+    expect(validateBlindStructure(parsed.levels).valid).toBe(true);
+
+    // Re-opening Paste Blind Sheet drawer via openPasteRequest counter after user closes it
+    const onChange = vi.fn();
+    const view = render(
+      h(BlindStructureEditor, {
+        structure: [{ level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 }],
+        onChange,
+        initialTool: 'paste',
+        openPasteRequest: 1,
+      }),
+    );
+    expect(screen.getByTestId('paste-blind-sheet-drawer')).toBeTruthy();
+
+    // User closes drawer inside BlindStructureEditor
+    fireEvent.click(screen.getByTestId('paste-blind-sheet-btn'));
+    expect(screen.queryByTestId('paste-blind-sheet-drawer')).toBeNull();
+
+    // Clicking Step 2 Paste Blind Sheet in CreateTournamentModal increments openPasteRequest -> re-opens drawer!
+    view.rerender(
+      h(BlindStructureEditor, {
+        structure: [{ level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 }],
+        onChange,
+        initialTool: 'paste',
+        openPasteRequest: 2,
+      }),
+    );
+    expect(screen.getByTestId('paste-blind-sheet-drawer')).toBeTruthy();
+  });
+
+  it('#215: wires onImportMetadata and parseBlindStructureFlyer into standalone tournament-settings.js and tournaments/[id]/settings.js', () => {
+    const tsPage = read('pages/commander/tournament-settings.js');
+    expect(tsPage).toContain('parseBlindStructureFlyer');
+    expect(tsPage).toContain('onImportMetadata={handleLaunchImportMetadata}');
+    expect(tsPage).toContain('onImportMetadata={handleTemplateImportMetadata}');
+
+    const eventSettingsPage = read('pages/commander/tournaments/[id]/settings.js');
+    expect(eventSettingsPage).toContain('onImportMetadata={handleImportedSheetMetadata}');
+    expect(eventSettingsPage).toContain("gameVariant={settingsBlob?.game_variant || tournament?.variant || 'nlh'}");
+    expect(eventSettingsPage).toContain('expectedEntries={Number(estimatedEntries) || 50}');
+  });
+
+  it('#216: enforces /commander/tv auto-collapse, mutual exclusion across Shift Tryout / GM Tour / Owner Proposal, viewport-clamped drawer, and responsive pinned Hide button', async () => {
+    let currentPathname = '/commander/tables';
+    vi.doMock('next/router', () => ({
+      useRouter: () => ({
+        pathname: currentPathname,
+        asPath: currentPathname,
+        query: {},
+        push: vi.fn(),
+        replace: vi.fn(),
+      }),
+    }));
+
+    const {
+      default: ClubJaqkDemoSandboxBar,
+      readSavedCollapsedState,
+    } = await import('../../src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx');
+
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    expect(readSavedCollapsedState('/commander/displays/waitlist')).toBe(true);
+    expect(readSavedCollapsedState('/commander/tv')).toBe(true);
+    expect(readSavedCollapsedState('/commander/tv/clock-1')).toBe(true);
+    expect(readSavedCollapsedState('/commander/tables')).toBe(false);
+
+    mockStaffSession = {
+      id: 'demo-staff-1996',
+      venue_id: 1996,
+      role: 'manager',
+      email: 'demo@clubjaqk.com',
+      display_name: 'Marcus Sterling',
+      is_demo: true,
+    };
+    window.localStorage.setItem('commander_demo_mode', 'jaqk');
+
+    render(h(ClubJaqkDemoSandboxBar));
+
+    const nav = await screen.findByRole('navigation', { name: 'Sample Poker Room Surfaces' });
+    expect(nav.className).toContain('min-w-[180px]');
+    expect(screen.getByTestId('jaqk-demo-collapse-btn')).toBeTruthy();
+
+    // 1. Open Shift Tryout -> drawer opens with left-edge clamping classes
+    fireEvent.click(screen.getByTestId('jaqk-shift-tryout-toggle'));
+    const shiftDrawer = screen.getByTestId('jaqk-shift-tryout-drawer');
+    expect(shiftDrawer.className).toContain('left-3');
+    expect(shiftDrawer.className).toContain('max-w-[calc(100vw-1.5rem)]');
+
+    // 2. Open GM Tour -> closes Shift Tryout
+    fireEvent.click(screen.getByTestId('jaqk-gm-tour-toggle'));
+    expect(screen.queryByTestId('jaqk-shift-tryout-drawer')).toBeNull();
+    expect(screen.getByTestId('jaqk-gm-tour-popover')).toBeTruthy();
+
+    // 3. Open Owner Proposal -> closes GM Tour
+    fireEvent.click(screen.getByTestId('jaqk-open-owner-proposal-btn'));
+    expect(screen.queryByTestId('jaqk-gm-tour-popover')).toBeNull();
+    expect(screen.getByTestId('jaqk-owner-proposal-popover')).toBeTruthy();
+
+    // 4. Open Shift Tryout again -> closes Owner Proposal
+    fireEvent.click(screen.getByTestId('jaqk-shift-tryout-toggle'));
+    expect(screen.queryByTestId('jaqk-owner-proposal-popover')).toBeNull();
+    expect(screen.getByTestId('jaqk-shift-tryout-drawer')).toBeTruthy();
+  });
+
+  it('#216: blocks manual 2FA/TOTP enrollment on demo@clubjaqk.com across StaffTwoFactorPrompt, StaffTwoFactorPanel, SecondFactorDialog & prunes stray MFA factors in ensureClubJaqkDemoAccount while keeping real accounts 100% active', async () => {
+    const { default: StaffTwoFactorPanel } = await import(
+      '../../src/components/commander/security/StaffTwoFactorPanel.jsx'
+    );
+    const { default: SecondFactorDialog } = await import(
+      '../../src/components/commander/security/SecondFactorDialog.jsx'
+    );
+    const { ensureClubJaqkDemoAccount } = await import(
+      '../../src/lib/commander/clubJaqkDemo24x7.js'
+    );
+
+    const makeMemStore = (entries = {}) => {
+      const m = new Map(Object.entries(entries));
+      return {
+        getItem: (k) => (m.has(k) ? m.get(k) : null),
+        setItem: (k, v) => m.set(k, String(v)),
+      };
+    };
+
+    const demoStore = makeMemStore({
+      commander_demo_mode: 'jaqk',
+      commander_staff: JSON.stringify({
+        venue_id: 1996,
+        role: 'manager',
+        email: 'demo@clubjaqk.com',
+        is_demo: true,
+      }),
+    });
+
+    const enrollSpy = vi.fn(async () => ({
+      data: { id: 'f-1', totp: { qr_code: '<svg/>', secret: 'ABCDEFGH12345678' } },
+      error: null,
+    }));
+
+    const demoClient = {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: 'demo-user-1996', email: 'demo@clubjaqk.com' } } },
+        }),
+        getUser: async () => ({
+          data: { user: { id: 'demo-user-1996', email: 'demo@clubjaqk.com' } },
+          error: null,
+        }),
+        mfa: {
+          listFactors: async () => ({ data: { all: [] }, error: null }),
+          getAuthenticatorAssuranceLevel: async () => ({
+            data: { currentLevel: 'aal1' },
+            error: null,
+          }),
+          enroll: enrollSpy,
+        },
+      },
+    };
+
+    // 1. Manual menu openRequest=1 on demo@clubjaqk.com NEVER opens SecondFactorDialog
+    const promptView = render(
+      h(StaffTwoFactorPrompt, {
+        client: demoClient,
+        store: demoStore,
+        reminderEnabled: false,
+        openRequest: 1,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 25));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    promptView.unmount();
+
+    // 2. StaffTwoFactorPanel disables Turn On Two-Factor on demo@clubjaqk.com
+    const panelView = render(h(StaffTwoFactorPanel, { client: demoClient, store: demoStore }));
+    expect(await screen.findByTestId('demo-two-factor-disabled-note')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Turn On Two-Factor' })).toBeNull();
+    panelView.unmount();
+
+    // 3. Direct SecondFactorDialog mount refuses enrollment on demo@clubjaqk.com without calling mfa.enroll
+    const dlgView = render(
+      h(SecondFactorDialog, {
+        mfa: demoClient.auth.mfa,
+        purpose: 'enrol',
+        store: demoStore,
+        onDone: vi.fn(),
+      }),
+    );
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(enrollSpy).not.toHaveBeenCalled();
+    dlgView.unmount();
+
+    // 4. Real Club JAQK owner (daniel@bekavactrading.com) STILL opens manual 2FA dialog normally!
+    const ownerStore = makeMemStore({
+      commander_demo_mode: 'jaqk',
+      commander_staff: JSON.stringify({
+        venue_id: 1996,
+        role: 'owner',
+        email: 'daniel@bekavactrading.com',
+      }),
+    });
+    const ownerClient = {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: 'owner-dan-uuid', email: 'daniel@bekavactrading.com' } } },
+        }),
+        getUser: async () => ({
+          data: { user: { id: 'owner-dan-uuid', email: 'daniel@bekavactrading.com' } },
+          error: null,
+        }),
+        mfa: {
+          listFactors: async () => ({ data: { all: [] }, error: null }),
+          enroll: enrollSpy,
+        },
+      },
+    };
+    const ownerView = render(
+      h(StaffTwoFactorPrompt, {
+        client: ownerClient,
+        store: ownerStore,
+        reminderEnabled: false,
+        openRequest: 1,
+      }),
+    );
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(enrollSpy).toHaveBeenCalledTimes(1);
+    ownerView.unmount();
+
+    // 5. ensureClubJaqkDemoAccount prunes stray MFA factors on demo@clubjaqk.com
+    const deletedFactors = [];
+    const baseClient = harness.client();
+    const sbClient = {
+      from: (table) => baseClient.from(table),
+      auth: {
+        admin: {
+          getUserById: async (uid) => ({
+            data: {
+              user: {
+                id: uid,
+                email: 'demo@clubjaqk.com',
+                user_metadata: {
+                  full_name: 'Marcus Sterling',
+                  is_demo_sandbox: true,
+                  commander_two_factor_prompt_declined: uid,
+                },
+              },
+            },
+            error: null,
+          }),
+          updateUserById: async (uid, patch) => ({
+            data: {
+              user: {
+                id: uid,
+                email: 'demo@clubjaqk.com',
+                user_metadata: patch.user_metadata,
+              },
+            },
+            error: null,
+          }),
+          mfa: {
+            listFactors: async ({ userId }) => ({
+              data: {
+                factors: [
+                  { id: 'stray-totp-1', factor_type: 'totp', user_id: userId },
+                  { id: 'stray-totp-2', factor_type: 'totp', user_id: userId },
+                ],
+              },
+              error: null,
+            }),
+            deleteFactor: async ({ id, userId }) => {
+              deletedFactors.push({ id, userId });
+              return { data: { id }, error: null };
+            },
+          },
+        },
+      },
+    };
+    await ensureClubJaqkDemoAccount(sbClient);
+    expect(deletedFactors).toEqual([
+      { id: 'stray-totp-1', userId: 'demo-user-1996' },
+      { id: 'stray-totp-2', userId: 'demo-user-1996' },
+    ]);
+  });
+
+  it('#217: unifies 16-64 hex outreach token regexes, supports cookie + venueId trial attribution fallbacks, forwards onboarding outreachToken, and eliminates hardcoded 2026 in populatedRoom.ts', async () => {
+    const {
+      JAQK_OUTREACH_TOKEN_RE,
+      REGISTER_OUTREACH_TOKEN_RE,
+    } = await import('../../src/lib/commander/clubJaqkDemoProspect.js');
+    const { OWNER_PROPOSAL_TOKEN_RE: BAR_TOKEN_RE } = await import(
+      '../../src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx'
+    );
+    const { OWNER_PROPOSAL_OUTREACH_TOKEN_RE: HB_TOKEN_RE } = await import(
+      '../../pages/api/demo/jaqk-heartbeat.js'
+    );
+    const { notifyWorldHubCommanderTrialProvisioned } = await import(
+      '../../src/lib/commander/clubJaqkDemo24x7.js'
+    );
+    const onboardingRequestHandler = (await import('../../pages/api/onboarding/request.js'))
+      .default;
+
+    const tok16 = 'ao_' + 'a1b2c3d4e5f60718'; // 16 hex chars
+    const tok64 = 'ao_' + 'a1b2c3d4'.repeat(8); // 64 hex chars
+    const tok15 = 'ao_' + 'a1b2c3d4e5f6071'; // 15 hex chars (too short)
+    const tok65 = 'ao_' + 'a1b2c3d4'.repeat(8) + 'f'; // 65 hex chars (too long)
+
+    for (const re of [JAQK_OUTREACH_TOKEN_RE, REGISTER_OUTREACH_TOKEN_RE, BAR_TOKEN_RE, HB_TOKEN_RE]) {
+      expect(re.test(tok16)).toBe(true);
+      expect(re.test(tok64)).toBe(true);
+      expect(re.test(tok15)).toBe(false);
+      expect(re.test(tok65)).toBe(false);
+    }
+
+    // notifyWorldHubCommanderTrialProvisioned fires with venueId even when outreachToken is null
+    const hubPayloads = [];
+    const venueFallbackRes = await notifyWorldHubCommanderTrialProvisioned({
+      outreachToken: null,
+      venueId: 2810,
+      organizationName: 'Alamo Card House',
+      tier: 'club',
+      fetchImpl: async (url, init) => {
+        hubPayloads.push({ url, body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, converted: true }),
+        };
+      },
+    });
+    expect(venueFallbackRes.ok).toBe(true);
+    expect(hubPayloads).toEqual([
+      {
+        url: 'https://smarter.poker/api/growth/capture',
+        body: {
+          action: 'record_commander_trial_provisioned',
+          outreachToken: null,
+          venueId: 2810,
+          organizationName: 'Alamo Card House',
+          tier: 'club',
+        },
+      },
+    ]);
+
+    // Verify create-subscription.js cookie + venueId fallback wiring
+    const createSubSrc = read('pages/api/create-subscription.js');
+    expect(createSubSrc).toContain('readOutreachCookieToken');
+    expect(createSubSrc).toContain('if (resolvedOutreachToken || venueId)');
+
+    // Verify onboarding.js forwards outreachToken and POST /api/onboarding/request forwards sp_jaqk_outreach cookie fallback
+    const onboardingSrc = read('pages/commander/onboarding.js');
+    expect(onboardingSrc).toContain('{ ...formData, outreachToken: resolvedOutreachToken }');
+    expect(onboardingSrc).toContain('router.query.email');
+
+    harness.db.rpcHandlers.fn_rate_limit_hit = () => ({
+      data: { allowed: true, retry_after: 0 },
+      error: null,
+    });
+    harness.db.tables.commander_onboarding_leads = [];
+
+    const onboardingCaptures = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        const urlStr = String(url);
+        if (urlStr.includes('/api/growth/capture')) {
+          onboardingCaptures.push({
+            url: urlStr,
+            body: JSON.parse(String(init.body || '{}')),
+          });
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true }),
+        };
+      }),
+    );
+
+    const onboardRes = await call(onboardingRequestHandler, {
+      method: 'POST',
+      headers: {
+        cookie: `sp_jaqk_outreach=${tok16}`,
+      },
+      body: {
+        venueName: 'Bayou Poker Social',
+        contactName: 'Claire Beaumont',
+        email: 'claire@bayoupoker.test',
+        phone: '(713) 555-0144',
+        city: 'Houston',
+        state: 'TX',
+        tableCount: '11-20',
+      },
+    });
+    expect(onboardRes.statusCode).toBe(200);
+    expect(onboardingCaptures).toEqual([
+      {
+        url: 'https://smarter.poker/api/growth/capture',
+        body: {
+          action: 'record_demo_engagement',
+          outreachToken: tok16,
+          surface: 'trial_started',
+        },
+      },
+    ]);
+
+    // Verify populatedRoom.ts dynamic tax_year
+    const popSrc = read('tests/e2e/populatedRoom.ts');
+    expect(popSrc).toContain('tax_year: Number(day(-20).slice(0, 4))');
+    expect(popSrc).not.toContain('tax_year: 2026');
+  });
+});

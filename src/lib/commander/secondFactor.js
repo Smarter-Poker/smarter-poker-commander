@@ -26,6 +26,57 @@
 
 export const CODE_LENGTH = 6;
 
+const JAQK_DEMO_VENUE_ID = 1996;
+const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
+const JAQK_REAL_OWNER_EMAIL = 'daniel@bekavactrading.com';
+
+/**
+ * True ONLY when the active browser/staff session belongs to the shared public
+ * Club JAQK 24/7 test account (`demo@clubjaqk.com`), while strictly returning
+ * `false` for all real Club Commander accounts (including real Club JAQK owner
+ * `daniel@bekavactrading.com`).
+ */
+export function isClubJaqkDemoPromptSession({ store = undefined, sessionUser = null, freshUser = null } = {}) {
+  const sessionEmail = String(sessionUser?.email || '').trim().toLowerCase();
+  const freshEmail = String(freshUser?.email || '').trim().toLowerCase();
+  if (sessionEmail === JAQK_REAL_OWNER_EMAIL || freshEmail === JAQK_REAL_OWNER_EMAIL) {
+    return false;
+  }
+  if (sessionEmail === JAQK_DEMO_EMAIL || freshEmail === JAQK_DEMO_EMAIL) {
+    return true;
+  }
+  if (sessionUser?.user_metadata?.is_demo_sandbox === true || freshUser?.user_metadata?.is_demo_sandbox === true) {
+    return true;
+  }
+  try {
+    const resolvedStore =
+      store !== undefined
+        ? store
+        : (typeof window !== 'undefined' ? window.localStorage : null);
+    const rawStaff = resolvedStore?.getItem?.('commander_staff');
+    if (rawStaff) {
+      const parsed = JSON.parse(rawStaff);
+      const staffEmail = String(parsed?.email || '').trim().toLowerCase();
+      const staffRole = String(parsed?.role || '').trim().toLowerCase();
+      if (staffEmail === JAQK_REAL_OWNER_EMAIL) return false;
+      if (staffRole === 'owner' && parsed?.is_demo !== true) return false;
+      if (
+        Number(parsed?.venue_id) === JAQK_DEMO_VENUE_ID
+        && (
+          parsed?.is_demo === true
+          || staffEmail === JAQK_DEMO_EMAIL
+          || resolvedStore?.getItem?.('commander_demo_mode') === 'jaqk'
+        )
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    /* unreadable cache falls through to normal checks */
+  }
+  return false;
+}
+
 
 export function normalizeCode(input) {
   return String(input || '').replace(/\D+/g, '').slice(0, CODE_LENGTH);
@@ -56,7 +107,10 @@ export async function findVerifiedTotpFactor(mfa) {
 }
 
 /** A half-finished earlier attempt is removed first (an unverified factor needs no aal2 to remove). */
-export async function startTotpEnrolment(mfa, now = Date.now) {
+export async function startTotpEnrolment(mfa, now = Date.now, { store = undefined, sessionUser = null } = {}) {
+  if (isClubJaqkDemoPromptSession({ store: store === undefined ? null : store, sessionUser })) {
+    throw new Error('Two-Factor Enrollment Is Disabled On The Shared Sample Account.');
+  }
   const { data: listed } = await mfa.listFactors();
   for (const f of (listed && listed.all) || []) {
     if (f.factor_type === 'totp' && f.status !== 'verified') await mfa.unenroll({ factorId: f.id });

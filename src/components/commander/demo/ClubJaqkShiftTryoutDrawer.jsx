@@ -295,16 +295,27 @@ export default function ClubJaqkShiftTryoutDrawer({
   selfServeTrialHref = '/commander/register?tier=club',
   useInMyRoomHref = 'https://smarter.poker/start/poker-club?demo=jaqk',
   onOpenSetupBooking = null,
+  open: controlledOpen = undefined,
+  onOpenChange = null,
 }) {
   const [authorized, setAuthorized] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [progress, setProgress] = useState(() => ({
-    completedSteps: [],
-    pingedSurfaces: [],
-    completedCount: 0,
-    totalSteps: 3,
-    allCompleted: false,
-  }));
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = typeof controlledOpen === 'boolean';
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+
+  const setDrawerOpen = useCallback(
+    (nextOrUpdater) => {
+      const resolved =
+        typeof nextOrUpdater === 'function' ? Boolean(nextOrUpdater(open)) : Boolean(nextOrUpdater);
+      if (!isControlled) {
+        setUncontrolledOpen(resolved);
+      }
+      if (typeof onOpenChange === 'function') {
+        onOpenChange(resolved);
+      }
+    },
+    [isControlled, onOpenChange, open],
+  );
 
   const completeAndDispatch = useCallback(
     (stepId) => {
@@ -317,6 +328,14 @@ export default function ClubJaqkShiftTryoutDrawer({
     },
     [prospectCtx],
   );
+
+  const [progress, setProgress] = useState(() => ({
+    completedSteps: [],
+    pingedSurfaces: [],
+    completedCount: 0,
+    totalSteps: 3,
+    allCompleted: false,
+  }));
 
   useEffect(() => {
     const isAuth = isClubJaqkShiftTryoutAuthorized();
@@ -335,12 +354,12 @@ export default function ClubJaqkShiftTryoutDrawer({
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        setOpen(false);
+        setDrawerOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  }, [open, setDrawerOpen]);
 
   if (!authorized) return null;
 
@@ -354,7 +373,7 @@ export default function ClubJaqkShiftTryoutDrawer({
       <button
         type="button"
         data-testid="jaqk-shift-tryout-toggle"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => setDrawerOpen((prev) => !prev)}
         aria-expanded={open}
         aria-label="Toggle 45-Second GM Shift Tryout Checklist"
         title="45-Second GM Shift Tryout Checklist"
@@ -371,7 +390,7 @@ export default function ClubJaqkShiftTryoutDrawer({
       {open && (
         <div
           data-testid="jaqk-shift-tryout-drawer"
-          className="absolute bottom-full right-0 mb-2 w-80 sm:w-96 rounded-xl border border-slate-700 bg-slate-950/95 p-3.5 shadow-2xl backdrop-blur-md"
+          className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-96 max-w-[calc(100vw-1.5rem)] z-[9995] rounded-xl border border-slate-700 bg-slate-950/95 p-3.5 shadow-2xl backdrop-blur-md"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
             <div>
@@ -384,7 +403,7 @@ export default function ClubJaqkShiftTryoutDrawer({
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => setDrawerOpen(false)}
               aria-label="Close GM Shift Tryout"
               title="Close GM Shift Tryout"
               className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
@@ -428,7 +447,7 @@ export default function ClubJaqkShiftTryoutDrawer({
                         data-testid="jaqk-shift-step-3-trial-cta"
                         onClick={() => {
                           completeAndDispatch('step_3');
-                          setOpen(false);
+                          setDrawerOpen(false);
                         }}
                         className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-blue-400/60 bg-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-blue-500"
                       >
@@ -441,7 +460,7 @@ export default function ClubJaqkShiftTryoutDrawer({
                         data-testid="jaqk-shift-step-3-book-cta"
                         onClick={() => {
                           completeAndDispatch('step_3');
-                          setOpen(false);
+                          setDrawerOpen(false);
                           if (typeof onOpenSetupBooking === 'function') {
                             onOpenSetupBooking();
                           }
@@ -487,7 +506,7 @@ export default function ClubJaqkShiftTryoutDrawer({
                     data-testid={`jaqk-shift-${step.id.replace('_', '-')}-cta`}
                     onClick={() => {
                       completeAndDispatch(step.id);
-                      setOpen(false);
+                      setDrawerOpen(false);
                     }}
                     className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap transition-colors ${
                       isDone

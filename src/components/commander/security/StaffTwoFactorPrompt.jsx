@@ -20,62 +20,17 @@ import { createPortal } from 'react-dom';
 import { supabase } from '../../../lib/supabase';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asObject } from '../../../lib/commander/apiShape';
-import { findVerifiedTotpFactor } from '../../../lib/commander/secondFactor';
+import { findVerifiedTotpFactor, isClubJaqkDemoPromptSession } from '../../../lib/commander/secondFactor';
 import SecondFactorDialog from './SecondFactorDialog';
 import s from './SecondFactor.module.css';
+
+export { isClubJaqkDemoPromptSession };
 
 export const PROMPTED_ROLES = Object.freeze(['owner', 'manager', 'admin', 'cashier']);
 export const PROMPT_KEY_PREFIX = 'cmd.staffTwoFactorPrompt.';
 export const DECLINED_METADATA_KEY = 'commander_two_factor_prompt_declined';
 /** How long a page is open before the prompt's checks start. */
 export const PROMPT_DELAY_MS = 10000;
-
-const JAQK_DEMO_VENUE_ID = 1996;
-const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
-const JAQK_REAL_OWNER_EMAIL = 'daniel@bekavactrading.com';
-
-/**
- * Suppresses the automatic 2FA onboarding reminder ONLY for the shared public
- * Club JAQK 24/7 test account (`demo@clubjaqk.com`), while keeping the 2FA
- * reminder 100% active for all real Club Commander accounts (including the
- * real Club JAQK owner `daniel@bekavactrading.com`).
- */
-export function isClubJaqkDemoPromptSession({ store = null, sessionUser = null, freshUser = null } = {}) {
-  const sessionEmail = String(sessionUser?.email || '').trim().toLowerCase();
-  const freshEmail = String(freshUser?.email || '').trim().toLowerCase();
-  if (sessionEmail === JAQK_REAL_OWNER_EMAIL || freshEmail === JAQK_REAL_OWNER_EMAIL) {
-    return false;
-  }
-  if (sessionEmail === JAQK_DEMO_EMAIL || freshEmail === JAQK_DEMO_EMAIL) {
-    return true;
-  }
-  if (sessionUser?.user_metadata?.is_demo_sandbox === true || freshUser?.user_metadata?.is_demo_sandbox === true) {
-    return true;
-  }
-  try {
-    const rawStaff = store?.getItem?.('commander_staff');
-    if (rawStaff) {
-      const parsed = JSON.parse(rawStaff);
-      const staffEmail = String(parsed?.email || '').trim().toLowerCase();
-      const staffRole = String(parsed?.role || '').trim().toLowerCase();
-      if (staffEmail === JAQK_REAL_OWNER_EMAIL) return false;
-      if (staffRole === 'owner' && parsed?.is_demo !== true) return false;
-      if (
-        Number(parsed?.venue_id) === JAQK_DEMO_VENUE_ID
-        && (
-          parsed?.is_demo === true
-          || staffEmail === JAQK_DEMO_EMAIL
-          || store?.getItem?.('commander_demo_mode') === 'jaqk'
-        )
-      ) {
-        return true;
-      }
-    }
-  } catch {
-    /* unreadable cache falls through to normal checks */
-  }
-  return false;
-}
 
 /** Pages where a staff member is not "in" their staff area: sign-in, install, screens on the wall. */
 const NOT_STAFF_AREA = /^\/commander\/(?:login|install)(?:\/|$)|^\/(?:display|displays-live|kiosk|tablet)(?:\/|$)/;
@@ -186,18 +141,41 @@ export default function StaffTwoFactorPrompt({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reminderEnabled]);
 
-  // A manual menu action is always available, regardless of reminder preference.
+  // A manual menu action is always available for real accounts, but blocked on
+  // the shared public demo@clubjaqk.com sandbox account to prevent TOTP griefing.
   useEffect(() => {
     if (!openRequest) return undefined;
     let cancelled = false;
     manualOpened.current = true;
     setVisible(null);
     setSaveError(null);
-    client.auth.getSession().then(({ data }) => {
-      if (!cancelled) setDialog({ hasSession: Boolean(data?.session?.user?.id) });
+    if (isClubJaqkDemoPromptSession({ store })) {
+      setDialog(null);
+      return () => { cancelled = true; };
+    }
+    client.auth.getSession().then(async ({ data }) => {
+      if (cancelled) return;
+      const sessionUser = data?.session?.user || null;
+      if (isClubJaqkDemoPromptSession({ store, sessionUser })) {
+        setDialog(null);
+        return;
+      }
+      if (sessionUser?.id && typeof client.auth?.getUser === 'function') {
+        try {
+          const { data: fresh } = await client.auth.getUser();
+          if (cancelled) return;
+          if (isClubJaqkDemoPromptSession({ store, sessionUser, freshUser: fresh?.user || null })) {
+            setDialog(null);
+            return;
+          }
+        } catch {
+          /* fall through when getUser is unavailable in test doubles */
+        }
+      }
+      setDialog({ hasSession: Boolean(sessionUser?.id) });
     }).catch(() => { if (!cancelled) setDialog({ hasSession: false }); });
     return () => { cancelled = true; };
-  }, [openRequest, client]);
+  }, [openRequest, client, store]);
 
   const decline = async () => {
     if (!visible || savingRef.current) return;
