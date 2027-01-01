@@ -34,6 +34,9 @@ import {
   buildSelfServeTrialRegisterHref,
   resolveRegisterProspectPrefill,
 } from './clubJaqkDemoProspect';
+import { businessDateKey } from './businessDate';
+import { placeMemberTag, resolveMemberCashTag } from './cashMemberTag';
+import { invalidateDeviceRevocationCache } from './deviceCredential';
 
 export {
   PROSPECT_CONTEXT_SESSION_KEY,
@@ -990,19 +993,7 @@ function computeBreathingPlayerCount(basePlayers, maxPlayers, breathBucket, slot
 }
 
 function formatChicagoDateKey(dateObj) {
-  try {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Chicago',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    const formatted = fmt.format(dateObj);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return formatted;
-  } catch {
-    /* fallback below */
-  }
-  return dateObj.toISOString().slice(0, 10);
+  return businessDateKey(dateObj, 'America/Chicago', 0);
 }
 
 function buildDeterministicUuid(seedIndex) {
@@ -1316,6 +1307,8 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
         .eq('venue_id', JAQK_VENUE_ID);
       if (updErr) {
         console.warn('[clubJaqkDemo24x7] venue settings open-day update warning:', updErr.message || updErr);
+      } else {
+        invalidateDeviceRevocationCache(JAQK_VENUE_ID);
       }
     } else {
       const { error: insErr } = await supabaseAdmin
@@ -1329,6 +1322,8 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
         });
       if (insErr) {
         console.warn('[clubJaqkDemo24x7] venue settings open-day insert warning:', insErr.message || insErr);
+      } else {
+        invalidateDeviceRevocationCache(JAQK_VENUE_ID);
       }
     }
   } catch (err) {
@@ -1587,9 +1582,12 @@ async function syncCashSeatsAndLiveSessions(
         .insert(seatsToInsert);
       if (insSeatsErr) {
         for (const singleSeat of seatsToInsert) {
-          await supabaseAdmin
+          const { error: seatUpsertErr } = await supabaseAdmin
             .from('commander_table_seats')
             .upsert(singleSeat, { onConflict: 'venue_id,table_number,seat_number' });
+          if (seatUpsertErr) {
+            console.warn('[clubJaqkDemo24x7] single table seat upsert warning:', seatUpsertErr.message || seatUpsertErr);
+          }
         }
       }
     }
@@ -1597,11 +1595,14 @@ async function syncCashSeatsAndLiveSessions(
     // 3. Mirror game-level commander_seats so game-detail & analytics views agree 1-for-1
     const activeGameIds = [...desiredByGame.keys()];
     if (activeGameIds.length > 0) {
-      const { data: existingGameSeatsRaw } = await supabaseAdmin
+      const { data: existingGameSeatsRaw, error: gsReadErr } = await supabaseAdmin
         .from('commander_seats')
         .select('id, game_id, seat_number, status, player_name')
         .in('game_id', activeGameIds)
         .limit(300);
+      if (gsReadErr) {
+        console.warn('[clubJaqkDemo24x7] game seats read warning:', gsReadErr.message || gsReadErr);
+      }
       const existingGameSeatMap = new Map(
         (Array.isArray(existingGameSeatsRaw) ? existingGameSeatsRaw : []).map((gs) => [
           `${gs.game_id}:${Number(gs.seat_number)}`,
@@ -1618,7 +1619,7 @@ async function syncCashSeatsAndLiveSessions(
           if (desired) {
             if (existingGs) {
               if (existingGs.status !== 'occupied' || existingGs.player_name !== desired.player_name) {
-                await supabaseAdmin
+                const { error: gsUpdErr } = await supabaseAdmin
                   .from('commander_seats')
                   .update({
                     status: 'occupied',
@@ -1629,6 +1630,9 @@ async function syncCashSeatsAndLiveSessions(
                     away_since: null,
                   })
                   .eq('id', existingGs.id);
+                if (gsUpdErr) {
+                  console.warn('[clubJaqkDemo24x7] game seat update warning:', gsUpdErr.message || gsUpdErr);
+                }
               }
             } else {
               gameSeatsToInsert.push({
@@ -1642,7 +1646,7 @@ async function syncCashSeatsAndLiveSessions(
               });
             }
           } else if (existingGs && existingGs.status !== 'empty') {
-            await supabaseAdmin
+            const { error: gsVacateErr } = await supabaseAdmin
               .from('commander_seats')
               .update({
                 status: 'empty',
@@ -1653,6 +1657,9 @@ async function syncCashSeatsAndLiveSessions(
                 away_since: null,
               })
               .eq('id', existingGs.id);
+            if (gsVacateErr) {
+              console.warn('[clubJaqkDemo24x7] game seat vacate warning:', gsVacateErr.message || gsVacateErr);
+            }
           }
         }
       }
@@ -1667,12 +1674,15 @@ async function syncCashSeatsAndLiveSessions(
     }
 
     // 4. Maintain active commander_player_sessions + today commander_checkins for GET /api/commander/sessions
-    const { data: activePlayerSessRaw } = await supabaseAdmin
+    const { data: activePlayerSessRaw, error: psReadErr } = await supabaseAdmin
       .from('commander_player_sessions')
       .select('id, player_name, check_in_at, status')
       .eq('venue_id', JAQK_VENUE_ID)
       .eq('status', 'active')
       .limit(200);
+    if (psReadErr) {
+      console.warn('[clubJaqkDemo24x7] player sessions read warning:', psReadErr.message || psReadErr);
+    }
     const activePlayerSess = Array.isArray(activePlayerSessRaw) ? activePlayerSessRaw : [];
     const stalePlayerCutoffMs = nowMs - 10 * 3600 * 1000;
     const activeNames = new Set();
@@ -1681,11 +1691,14 @@ async function syncCashSeatsAndLiveSessions(
       const checkInMs = ps.check_in_at ? Date.parse(ps.check_in_at) : NaN;
       const isSynthetic = isSyntheticCommanderPersonName(ps.player_name);
       if (forceReset || isSynthetic || (Number.isFinite(checkInMs) && checkInMs < stalePlayerCutoffMs)) {
-        await supabaseAdmin
+        const { error: psCloseErr } = await supabaseAdmin
           .from('commander_player_sessions')
           .update({ status: 'completed', check_out_at: nowIso })
           .eq('id', ps.id)
           .eq('venue_id', JAQK_VENUE_ID);
+        if (psCloseErr) {
+          console.warn('[clubJaqkDemo24x7] player session close warning:', psCloseErr.message || psCloseErr);
+        }
       } else if (ps.player_name) {
         activeNames.add(ps.player_name);
       }
@@ -1719,12 +1732,15 @@ async function syncCashSeatsAndLiveSessions(
 
     // Today's check-ins
     const recentCheckinCutoffIso = new Date(nowMs - 12 * 3600 * 1000).toISOString();
-    const { data: recentCheckins } = await supabaseAdmin
+    const { data: recentCheckins, error: checkinsReadErr } = await supabaseAdmin
       .from('commander_checkins')
       .select('id, member_id')
       .eq('venue_id', JAQK_VENUE_ID)
       .gte('checked_in_at', recentCheckinCutoffIso)
       .limit(120);
+    if (checkinsReadErr) {
+      console.warn('[clubJaqkDemo24x7] checkins read warning:', checkinsReadErr.message || checkinsReadErr);
+    }
     const checkedInMemberIds = new Set(
       (Array.isArray(recentCheckins) ? recentCheckins : []).map((c) => String(c.member_id || '')),
     );
@@ -1743,7 +1759,10 @@ async function syncCashSeatsAndLiveSessions(
         if (checkedInMemberIds.size >= 40) break;
       }
       if (checkinsToInsert.length > 0) {
-        await supabaseAdmin.from('commander_checkins').insert(checkinsToInsert);
+        const { error: checkinsInsErr } = await supabaseAdmin.from('commander_checkins').insert(checkinsToInsert);
+        if (checkinsInsErr) {
+          console.warn('[clubJaqkDemo24x7] checkins insert warning:', checkinsInsErr.message || checkinsInsErr);
+        }
       }
     }
   } catch (err) {
@@ -1765,11 +1784,14 @@ async function finalizeTournamentEntriesForCompletedEvent(
     const regIso = tournament.actual_start || tournament.scheduled_start || nowIso;
     const endIso = tournament.ended_at || nowIso;
 
-    const { data: existingRaw } = await supabaseAdmin
+    const { data: existingRaw, error: compReadErr } = await supabaseAdmin
       .from('commander_tournament_entries')
       .select('id, status, finish_position')
       .eq('tournament_id', tournament.id)
       .limit(200);
+    if (compReadErr) {
+      console.warn('[clubJaqkDemo24x7] completed tournament entries read warning:', compReadErr.message || compReadErr);
+    }
     const existing = Array.isArray(existingRaw) ? existingRaw : [];
 
     // Already finalized with a winner and zero live seat locks
@@ -1779,10 +1801,13 @@ async function finalizeTournamentEntriesForCompletedEvent(
     }
 
     if (existing.length > 0) {
-      await supabaseAdmin
+      const { error: compDelErr } = await supabaseAdmin
         .from('commander_tournament_entries')
         .delete()
         .eq('tournament_id', tournament.id);
+      if (compDelErr) {
+        console.warn('[clubJaqkDemo24x7] completed tournament entries clear warning:', compDelErr.message || compDelErr);
+      }
     }
 
     const payoutByPlace = new Map(JAQK_SAMPLE_FINAL_PAYOUTS.map((p) => [Number(p.place), p]));
@@ -1877,10 +1902,13 @@ async function syncRunningTournamentEntries(
     // Seed or re-seed cleanly when empty, wrong entry count, or forceReset
     if (forceReset || existing.length !== safeTotal) {
       if (existing.length > 0) {
-        await supabaseAdmin
+        const { error: runDelErr } = await supabaseAdmin
           .from('commander_tournament_entries')
           .delete()
           .eq('tournament_id', tournament.id);
+        if (runDelErr) {
+          console.warn('[clubJaqkDemo24x7] running tournament entries clear warning:', runDelErr.message || runDelErr);
+        }
       }
 
       const rowsToInsert = [];
@@ -1976,7 +2004,7 @@ async function syncRunningTournamentEntries(
           nextFinishPos -= 1;
         }
         usedFinishPositions.add(nextFinishPos);
-        await supabaseAdmin
+        const { error: bustErr } = await supabaseAdmin
           .from('commander_tournament_entries')
           .update({
             status: 'eliminated',
@@ -1988,13 +2016,16 @@ async function syncRunningTournamentEntries(
           })
           .eq('id', bust.id)
           .eq('tournament_id', tournament.id);
+        if (bustErr) {
+          console.warn('[clubJaqkDemo24x7] tournament bust update warning:', bustErr.message || bustErr);
+        }
         nextFinishPos = Math.max(2, nextFinishPos - 1);
       }
 
       for (let sIdx = 0; sIdx < survivors.length; sIdx += 1) {
         const surv = survivors[sIdx];
         const baseMeta = surv.metadata && typeof surv.metadata === 'object' ? surv.metadata : {};
-        await supabaseAdmin
+        const { error: survErr } = await supabaseAdmin
           .from('commander_tournament_entries')
           .update({
             status: 'active',
@@ -2007,6 +2038,9 @@ async function syncRunningTournamentEntries(
           })
           .eq('id', surv.id)
           .eq('tournament_id', tournament.id);
+        if (survErr) {
+          console.warn('[clubJaqkDemo24x7] tournament survivor stack update warning:', survErr.message || survErr);
+        }
       }
       return survivors.length;
     }
@@ -2025,12 +2059,15 @@ async function syncRegisteringTournamentEntries(
   if (!tournament?.id) return 0;
   try {
     const startingChips = Math.max(5000, Number(tournament.starting_chips) || 20000);
-    const { data: existingRaw } = await supabaseAdmin
+    const { data: existingRaw, error: regReadErr } = await supabaseAdmin
       .from('commander_tournament_entries')
       .select('id, status')
       .eq('tournament_id', tournament.id)
       .neq('status', 'cancelled')
       .limit(150);
+    if (regReadErr) {
+      console.warn('[clubJaqkDemo24x7] registering tournament entries read warning:', regReadErr.message || regReadErr);
+    }
     const existing = Array.isArray(existingRaw) ? existingRaw : [];
 
     if (!forceReset && existing.length >= 16) {
@@ -2038,10 +2075,13 @@ async function syncRegisteringTournamentEntries(
     }
 
     if (existing.length > 0) {
-      await supabaseAdmin
+      const { error: regDelErr } = await supabaseAdmin
         .from('commander_tournament_entries')
         .delete()
         .eq('tournament_id', tournament.id);
+      if (regDelErr) {
+        console.warn('[clubJaqkDemo24x7] registering tournament entries clear warning:', regDelErr.message || regDelErr);
+      }
     }
 
     const rows = [];
@@ -2094,12 +2134,15 @@ async function syncActiveDealerRotations(
 ) {
   if (!Array.isArray(dealers) || dealers.length === 0) return;
   try {
-    const { data: openRotationsRaw } = await supabaseAdmin
+    const { data: openRotationsRaw, error: rotReadErr } = await supabaseAdmin
       .from('commander_dealer_rotations')
       .select('id, table_id, table_number, dealer_id, started_at')
       .eq('venue_id', JAQK_VENUE_ID)
       .is('ended_at', null)
       .limit(100);
+    if (rotReadErr) {
+      console.warn('[clubJaqkDemo24x7] dealer rotations read warning:', rotReadErr.message || rotReadErr);
+    }
     const openRotations = Array.isArray(openRotationsRaw) ? openRotationsRaw : [];
 
     const desiredByTableNum = new Map();
@@ -2127,11 +2170,14 @@ async function syncActiveDealerRotations(
       ) {
         keptTableNums.add(tNum);
       } else {
-        await supabaseAdmin
+        const { error: rotEndErr } = await supabaseAdmin
           .from('commander_dealer_rotations')
           .update({ ended_at: nowIso })
           .eq('id', rot.id)
           .eq('venue_id', JAQK_VENUE_ID);
+        if (rotEndErr) {
+          console.warn('[clubJaqkDemo24x7] dealer rotation close warning:', rotEndErr.message || rotEndErr);
+        }
       }
     }
 
@@ -2172,12 +2218,15 @@ async function ensureDailyCageTransactions(
 ) {
   try {
     const recentCutoffIso = new Date(nowMs - 14 * 3600 * 1000).toISOString();
-    const { data: recentTxRaw } = await supabaseAdmin
+    const { data: recentTxRaw, error: txReadErr } = await supabaseAdmin
       .from('commander_cash_transactions')
       .select('id, idempotency_key')
       .eq('venue_id', JAQK_VENUE_ID)
       .gte('created_at', recentCutoffIso)
       .limit(40);
+    if (txReadErr) {
+      console.warn('[clubJaqkDemo24x7] daily cage read warning:', txReadErr.message || txReadErr);
+    }
     const recentTx = Array.isArray(recentTxRaw) ? recentTxRaw : [];
     if (recentTx.length >= 10) return;
 
@@ -2206,6 +2255,9 @@ async function ensureDailyCageTransactions(
       const playerName = member
         ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
         : JAQK_SEED_MEMBERS[idx].first_name + ' ' + JAQK_SEED_MEMBERS[idx].last_name;
+      const memberTag = await resolveMemberCashTag(supabaseAdmin, JAQK_VENUE_ID, {
+        memberId: member?.id || null,
+      }).catch(() => '');
       toInsert.push({
         venue_id: JAQK_VENUE_ID,
         player_name: playerName,
@@ -2218,7 +2270,7 @@ async function ensureDailyCageTransactions(
         seat_number: sp.seat_number,
         processed_by: cashierStaffId || null,
         idempotency_key: idemKey,
-        notes: 'Club JAQK Live Floor Session',
+        notes: placeMemberTag('Club JAQK Live Floor Session', memberTag),
         created_at: new Date(nowMs - sp.minsAgo * 60 * 1000).toISOString(),
       });
     }
@@ -2229,7 +2281,10 @@ async function ensureDailyCageTransactions(
         .insert(toInsert);
       if (txErr) {
         for (const row of toInsert) {
-          await supabaseAdmin.from('commander_cash_transactions').insert(row);
+          const { error: rowTxErr } = await supabaseAdmin.from('commander_cash_transactions').insert(row);
+          if (rowTxErr) {
+            console.warn('[clubJaqkDemo24x7] single cage tx insert warning:', rowTxErr.message || rowTxErr);
+          }
         }
       }
     }
@@ -2338,10 +2393,13 @@ export async function runClubJaqk24x7FloorHeartbeat(
   const candidateUserIds = [...new Set(cleanMembers.map((m) => m.user_id).filter(Boolean))];
   const validProfileIds = new Set();
   if (candidateUserIds.length > 0) {
-    const { data: profRows } = await supabaseAdmin
+    const { data: profRows, error: profReadErr } = await supabaseAdmin
       .from('profiles')
       .select('id')
       .in('id', candidateUserIds.slice(0, 120));
+    if (profReadErr) {
+      console.warn('[clubJaqkDemo24x7] profiles link check warning:', profReadErr.message || profReadErr);
+    }
     for (const p of Array.isArray(profRows) ? profRows : []) {
       if (p?.id) validProfileIds.add(String(p.id));
     }
@@ -3093,7 +3151,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
           cashierStaffId: cashierStaff?.id || null,
           nowIso,
         });
-        await supabaseAdmin
+        const { error: secRollErr } = await supabaseAdmin
           .from('commander_tournaments')
           .update({
             status: 'completed',
@@ -3107,6 +3165,9 @@ export async function runClubJaqk24x7FloorHeartbeat(
           })
           .eq('id', secondaryRunning.id)
           .eq('venue_id', JAQK_VENUE_ID);
+        if (secRollErr) {
+          console.warn('[clubJaqkDemo24x7] secondary tournament rollover warning:', secRollErr.message || secRollErr);
+        }
         await freeTournamentTables(secondaryRunning.id);
       }
 

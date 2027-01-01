@@ -228,7 +228,7 @@ async function handleGet(req, res, staff) {
               .not('seat_number', 'is', null)
               .order('table_number', { ascending: true })
               .order('seat_number', { ascending: true })
-              .limit(2000),
+              .limit(1000),
           ]);
           if (tournamentsErr) console.error('[tables] tournaments lookup failed:', tournamentsErr.message || tournamentsErr);
           if (entriesErr) console.error('[tables] tournament entries lookup failed:', entriesErr.message || entriesErr);

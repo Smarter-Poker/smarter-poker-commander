@@ -20,7 +20,7 @@ import { alternatesWaiting, joinAlternatesIfFloorFull, readAlternates } from '..
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
-import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
+import { isPublicTournamentRow, isClubJaqkSampleVenueId } from '../../../../src/lib/commander/publicVisibility';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { isPreStart, readEntryRefund, sumRows, voidCageRows, UNREGISTER_REFUND_REASON } from '../../../../src/lib/commander/tournamentRefunds';
@@ -162,7 +162,7 @@ async function listEntries(req, res, tournamentId) {
     const isStaff = !staffResult.error && Boolean(staffResult.staff);
     if (isStaff) {
       if (denyCrossVenue(res, staffResult.staff, tournament)) return;
-    } else if (!isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })) {
+    } else if (!(isClubJaqkSampleVenueId(tournament.venue_id) ? isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true }) : isPublicTournamentRow(tournament))) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
@@ -277,7 +277,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // not reach another room's event. See src/lib/commander/venueScope.js.
     if (auth.staff) {
       if (denyCrossVenue(res, auth.staff, tournament)) return;
-    } else if (!isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })) {
+    } else if (!(isClubJaqkSampleVenueId(tournament.venue_id) ? isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true }) : isPublicTournamentRow(tournament))) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 

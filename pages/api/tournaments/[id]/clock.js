@@ -33,7 +33,7 @@ import { publishTournamentCoverage } from '../../../../src/lib/commander/tournam
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
-import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
+import { isPublicTournamentRow, isClubJaqkSampleVenueId } from '../../../../src/lib/commander/publicVisibility';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -461,7 +461,10 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
     const fullNamesResolved = await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
 
-    if (!fullNamesResolved && !isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })) {
+    const isPublicForCaller = isClubJaqkSampleVenueId(tournament.venue_id)
+      ? isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })
+      : isPublicTournamentRow(tournament);
+    if (!fullNamesResolved && !isPublicForCaller) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },

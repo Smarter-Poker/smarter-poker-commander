@@ -109,12 +109,14 @@ export default async function handler(req, res) {
     // dual live tournament clocks, waitlist, and open business day).
     let jaqkDemoHeartbeat = null;
     try {
-      const { data: jaqkVenue } = await supabase
+      const { data: jaqkVenue, error: jaqkVenueErr } = await supabase
         .from('poker_venues')
         .select('id')
         .eq('id', JAQK_VENUE_ID)
         .maybeSingle();
-      if (Number(jaqkVenue?.id) === JAQK_VENUE_ID) {
+      if (jaqkVenueErr) {
+        console.warn('[cron/tournament-lifecycle] Club JAQK venue probe warning:', jaqkVenueErr.message || jaqkVenueErr);
+      } else if (Number(jaqkVenue?.id) === JAQK_VENUE_ID) {
         const hb = await runClubJaqk24x7FloorHeartbeat(supabase, { now: new Date(nowMs) });
         jaqkDemoHeartbeat = {
           ok: Boolean(hb?.ok),
