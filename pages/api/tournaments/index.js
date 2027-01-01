@@ -38,6 +38,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import {
   isPublicTournamentRow,
+  isClubJaqkSampleVenueId,
   stripTournamentInternalFields,
   liveFreshCutoffIso,
 } from '../../../src/lib/commander/publicVisibility';
@@ -317,11 +318,14 @@ async function listTournaments(req, res) {
       query = query.order('scheduled_start', { ascending: !sortDescending }).limit(isVenueStaff ? limit : limit + 1);
     }
 
+    const isJaqkVenueScopedRead = isClubJaqkSampleVenueId(venue_id);
     if (!isVenueStaff) {
       query = query
         .eq('poker_venues.is_active', true)
-        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
         .is('settings->>test_batch', null);
+      if (!isJaqkVenueScopedRead) {
+        query = query.or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true');
+      }
     }
     if (isVenueStaff) query = filterBatchQuery(query, 'settings->>test_batch', req.query.test_data);
     if (status && typeof status === 'string') {
@@ -387,8 +391,10 @@ async function listTournaments(req, res) {
         if (!isVenueStaff) {
           scoped = scoped
             .eq('poker_venues.is_active', true)
-            .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
             .is('settings->>test_batch', null);
+          if (!isJaqkVenueScopedRead) {
+            scoped = scoped.or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true');
+          }
         }
         if (isVenueStaff) scoped = filterBatchQuery(scoped, 'settings->>test_batch', req.query.test_data);
         return scoped;
@@ -441,7 +447,7 @@ async function listTournaments(req, res) {
     const data = isVenueStaff
       ? (rawData || []).map((t) => ({ ...t, is_stale_schedule: isStaleSchedule(t, nowMs) }))
       : (rawData || [])
-        .filter((t) => isPublicTournamentRow(t))
+        .filter((t) => isPublicTournamentRow(t, { allowClubJaqkSampleVenue: isJaqkVenueScopedRead }))
         .map((t) => stripTournamentInternalFields(t));
 
     if (wantsIcs) {

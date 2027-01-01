@@ -406,16 +406,67 @@ const STAFF_PLACEHOLDER_RENAMES = Object.freeze({
   'alex dual rate': 'Alex Mercer',
 });
 
-const JAQK_SEED_MEMBERS = Object.freeze([
-  { member_number: 'JAQK-00001', first_name: 'Marcus', last_name: 'Chen', email: 'marcus.chen@gmail.com', phone: '+15559001101', membership_tier: 'vip', membership_status: 'active' },
-  { member_number: 'JAQK-00002', first_name: 'Sarah', last_name: 'Rodriguez', email: 'sarah.rodriguez@gmail.com', phone: '+15559001102', membership_tier: 'gold', membership_status: 'active' },
-  { member_number: 'JAQK-00003', first_name: 'James', last_name: 'Williams', email: 'james.williams@outlook.com', phone: '+15559001103', membership_tier: 'standard', membership_status: 'active' },
-  { member_number: 'JAQK-00004', first_name: 'Emily', last_name: 'Nakamura', email: 'emily.nakamura@gmail.com', phone: '+15559001104', membership_tier: 'vip', membership_status: 'active' },
-  { member_number: 'JAQK-00005', first_name: 'David', last_name: 'Okonkwo', email: 'david.okonkwo@gmail.com', phone: '+15559001105', membership_tier: 'gold', membership_status: 'active' },
-  { member_number: 'JAQK-00006', first_name: 'Olivia', last_name: 'Martin', email: 'olivia.martin@icloud.com', phone: '+15559001106', membership_tier: 'standard', membership_status: 'active' },
-  { member_number: 'JAQK-00007', first_name: 'Michael', last_name: 'Patel', email: 'michael.patel@gmail.com', phone: '+15559001107', membership_tier: 'gold', membership_status: 'active' },
-  { member_number: 'JAQK-00008', first_name: 'Jessica', last_name: 'Thompson', email: 'jessica.thompson@outlook.com', phone: '+15559001108', membership_tier: 'standard', membership_status: 'active' },
+const JAQK_FIRST_NAMES = Object.freeze([
+  'Marcus', 'Sarah', 'James', 'Emily', 'David', 'Olivia', 'Michael', 'Jessica',
+  'Daniel', 'Ashley', 'Christopher', 'Amanda', 'Robert', 'Stephanie', 'Kevin', 'Megan',
+  'Anthony', 'Lauren', 'Brian', 'Nicole', 'Jason', 'Rachel', 'Ryan', 'Samantha',
+  'Matthew', 'Hannah', 'Nicholas', 'natalia', 'Jonathan', 'Victoria', 'Andrew', 'Sophia',
+  'Joshua', 'Grace', 'Brandon', 'Natalie', 'Justin', 'Chloe', 'Tyler', 'Maya',
+  'Alexander', 'Claire', 'Zachary', 'Elena', 'Benjamin', 'Camila', 'Samuel', 'Audrey',
+  'Gregory', 'lucia', 'Patrick', 'Valeria', 'Kenneth', 'Eva', 'Stephen', 'Naomi',
+  'Edward', 'Lydia', 'Ronald', 'Clara', 'Timothy', 'Serena', 'Jeffrey', 'Ruby',
+  'Frank', 'iris', 'Scott', 'Nina', 'Eric', 'Carmen', 'Raymond', 'helena',
+  'Julian', 'Tessa', 'Dominic', 'Bianca', 'Vincent', 'Sabrina', 'Adrian', 'celeste',
+  'Damian', 'Miriam', 'Xavier', 'Fiona', 'Gavin', 'Noelle', 'Tristan', 'Vera',
+  'Miles', 'Daria', 'Cole', 'Sienna', 'Lucas', 'Keira', 'Owen', 'Elise',
 ]);
+
+const JAQK_LAST_NAMES = Object.freeze([
+  'Chen', 'Rodriguez', 'Williams', 'Nakamura', 'Okonkwo', 'Martin', 'Patel', 'Thompson',
+  'Kim', 'Garcia', 'Lee', 'Johnson', 'Nguyen', 'Brown', 'Davis', 'Wilson',
+  'Moore', 'Taylor', 'Anderson', 'White', 'Harris', 'Sanchez', 'Clark', 'Ramirez',
+  'Lewis', 'Robinson', 'Walker', 'Young', 'Allen', 'King', 'Wright', 'Scott',
+  'Torres', 'Hill', 'Flores', 'Green', 'Adams', 'Nelson', 'Baker', 'Hall',
+  'Rivera', 'Campbell', 'Mitchell', 'Carter', 'Roberts', 'Gomez', 'Phillips', 'Evans',
+  'Turner', 'Diaz', 'Parker', 'Cruz', 'Edwards', 'Collins', 'Reyes', 'Stewart',
+  'Morris', 'Morales', 'Murphy', 'Cook', 'Rogers', 'Gutierrez', 'Ortiz', 'Morgan',
+  'Cooper', 'Peterson', 'Bailey', 'Reed', 'Kelly', 'Howard', 'Ramos', 'Cox',
+  'Ward', 'Richardson', 'Watson', 'Brooks', 'Chavez', 'Wood', 'James', 'Bennett',
+  'Gray', 'Mendoza', 'Ruiz', 'Hughes', 'Price', 'Alvarez', 'Castillo', 'Sanders',
+  ' Moreno', 'Ross', 'Foster', 'Sullivan', 'Powell', 'Jenkins', 'Perry', 'Russell',
+]);
+
+const JAQK_MEMBER_DOMAINS = Object.freeze(['gmail.com', 'outlook.com', 'icloud.com', 'yahoo.com']);
+const JAQK_MEMBER_TIERS = Object.freeze(['vip', 'gold', 'standard', 'vip', 'gold', 'standard', 'gold', 'standard']);
+
+function capitalizeHumanToken(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'Player';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+const JAQK_SEED_MEMBERS = Object.freeze(
+  Array.from({ length: 96 }, (_, idx) => {
+    const first = capitalizeHumanToken(JAQK_FIRST_NAMES[idx % JAQK_FIRST_NAMES.length]);
+    const last = capitalizeHumanToken(JAQK_LAST_NAMES[idx % JAQK_LAST_NAMES.length]);
+    const numStr = String(idx + 1).padStart(5, '0');
+    const domain = JAQK_MEMBER_DOMAINS[idx % JAQK_MEMBER_DOMAINS.length];
+    return Object.freeze({
+      member_number: `JAQK-${numStr}`,
+      first_name: first,
+      last_name: last,
+      email: `${first.toLowerCase()}.${last.toLowerCase()}${idx >= 8 ? idx + 1 : ''}@${domain}`,
+      phone: `+1555900${String(1101 + idx)}`,
+      membership_tier: JAQK_MEMBER_TIERS[idx % JAQK_MEMBER_TIERS.length],
+      membership_status: 'active',
+      qr_code: `CMD-${JAQK_VENUE_ID}-JAQK${numStr}`,
+    });
+  }),
+);
+
+export const JAQK_TOURNAMENT_PRIMARY_TABLES = Object.freeze([15, 16, 17]);
+export const JAQK_TOURNAMENT_SECONDARY_TABLES = Object.freeze([18, 19]);
+export const JAQK_SECONDARY_TOURNAMENT_NAME = 'Club JAQK 24/7 PLO Six-Max Bounty';
 
 /**
  * True when a member/player/staff name or email carries synthetic test markers
@@ -455,7 +506,7 @@ export const JAQK_CASH_GAME_SPECS = Object.freeze([
   { preferredTable: 12, game_type: 'nlh', stakes: '5/10', min_buyin: 1000, max_buyin: 5000, max_players: 9, current_players: 7 },
 ]);
 
-export const JAQK_TOURNAMENT_TABLE_NUMBERS = Object.freeze([15, 16, 17]);
+export const JAQK_TOURNAMENT_TABLE_NUMBERS = Object.freeze([15, 16, 17, 18, 19]);
 
 export const JAQK_TDA_16_BLIND_STRUCTURE = Object.freeze([
   { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration_minutes: 15, duration: 15 },
@@ -904,13 +955,13 @@ function selectCashTables(tables, count = 6) {
   return chosen.filter((slot) => Boolean(slot.table));
 }
 
-function selectTournamentTables(tables, excludedTableIds, count = 3) {
+function selectTournamentTables(tables, excludedTableIds, count = 3, preferredNums = JAQK_TOURNAMENT_PRIMARY_TABLES) {
   const list = Array.isArray(tables) ? tables : [];
   const byNumber = new Map(list.map((t) => [Number(t.table_number), t]));
   const chosen = [];
   const used = new Set(excludedTableIds || []);
 
-  for (const preferredNum of JAQK_TOURNAMENT_TABLE_NUMBERS) {
+  for (const preferredNum of preferredNums) {
     if (chosen.length >= count) break;
     const candidate = byNumber.get(preferredNum);
     if (candidate && !used.has(candidate.id)) {
@@ -938,7 +989,74 @@ function computeBreathingPlayerCount(basePlayers, maxPlayers, breathBucket, slot
   return Math.min(cap, Math.max(floor, floor + offset));
 }
 
-export function computeLiveTournamentClockState(tournament, nowMs) {
+function formatChicagoDateKey(dateObj) {
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Chicago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const formatted = fmt.format(dateObj);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return formatted;
+  } catch {
+    /* fallback below */
+  }
+  return dateObj.toISOString().slice(0, 10);
+}
+
+function buildDeterministicUuid(seedIndex) {
+  const hex = Math.max(1, Number(seedIndex) || 1).toString(16).padStart(12, '0').slice(-12);
+  return `91962407-1996-4247-8247-${hex}`;
+}
+
+function computeRealisticCashStack(minBuyin, maxBuyin, tableIdx, seatNum, breathBucket) {
+  const lo = Math.max(100, Number(minBuyin) || 100);
+  const hi = Math.max(lo * 2, Number(maxBuyin) || 500);
+  const ratio = (((tableIdx * 7 + seatNum * 13 + breathBucket * 3) % 17) + 3) / 20;
+  const raw = lo + (hi - lo) * ratio;
+  return Math.max(lo, Math.round(raw / 5) * 5);
+}
+
+/**
+ * Distributes `totalChips` across `activeCount` surviving tournament players with
+ * realistic varied stacks that sum EXACTLY to `totalChips` (single-chip conservation
+ * required by `commander_chip_count_fits_issued` and `withChipsIssued`).
+ */
+export function distributeExactTournamentStacks(totalChips, activeCount, seedOffset = 0) {
+  const count = Math.max(1, Math.floor(Number(activeCount) || 1));
+  const target = Math.max(count * 500, Math.floor(Number(totalChips) || count * 25000));
+  if (count === 1) return [target];
+
+  const weights = Array.from({ length: count }, (_, idx) => {
+    const wave = ((idx * 11 + seedOffset * 5) % 13) + 6; // 6..18 (3x chip-leader spread)
+    return wave;
+  });
+  const weightSum = weights.reduce((s, w) => s + w, 0);
+  const stacks = weights.map((w) => Math.max(500, Math.floor(((target * w) / weightSum) / 100) * 100));
+  let allocated = stacks.reduce((s, v) => s + v, 0);
+  let remainder = target - allocated;
+  let cursor = 0;
+  while (remainder !== 0 && cursor < count * 8) {
+    const idx = cursor % count;
+    if (remainder > 0) {
+      const step = Math.min(remainder, 100);
+      stacks[idx] += step;
+      remainder -= step;
+    } else if (stacks[idx] > 1000) {
+      const step = Math.min(-remainder, 100);
+      stacks[idx] -= step;
+      remainder += step;
+    }
+    cursor += 1;
+  }
+  if (remainder !== 0) {
+    stacks[0] += remainder;
+  }
+  return stacks;
+}
+
+export function computeLiveTournamentClockState(tournament, nowMs, { maxPhysicalTables = 3, minActivePerTable = 5, maxSeatsPerTable = 9 } = {}) {
   const rawStart = tournament?.actual_start || tournament?.scheduled_start;
   const startMs = Date.parse(rawStart);
   const safeStartMs = Number.isFinite(startMs) ? startMs : nowMs;
@@ -946,17 +1064,23 @@ export function computeLiveTournamentClockState(tournament, nowMs) {
   const elapsedSeconds = Math.floor(elapsedMs / 1000);
   const computedLevel = 1 + Math.floor(elapsedMs / (15 * 60 * 1000));
   const levelTimeRemaining = 900 - (elapsedSeconds % 900);
-  const entries = Math.max(8, Number(tournament?.current_entries) || 54);
+  const levelStartedAt = new Date(nowMs - (elapsedSeconds % 900) * 1000).toISOString();
+  const entries = Math.max(12, Number(tournament?.current_entries) || 36);
   const startingChips = Math.max(5000, Number(tournament?.starting_chips) || 25000);
-  const playersRemaining = Math.max(4, Math.round(entries * (1 - (computedLevel - 1) * 0.055)));
-  const totalChips = Number(tournament?.total_chips_in_play) || entries * startingChips;
+  const tableCap = Math.max(1, Number(maxPhysicalTables) || 3);
+  const seatCeiling = Math.min(entries, tableCap * (Number(maxSeatsPerTable) || 9) - tableCap);
+  const seatFloor = Math.min(seatCeiling, Math.max(4, tableCap * (Number(minActivePerTable) || 5)));
+  const rawRemaining = Math.round(entries * (1 - Math.min(14, Math.max(0, computedLevel - 1)) * 0.032));
+  const playersRemaining = Math.max(seatFloor, Math.min(seatCeiling, rawRemaining));
+  const totalChips = entries * startingChips;
   const averageStack = Math.round(totalChips / Math.max(1, playersRemaining));
-  const tablesRemaining = Math.max(1, Math.ceil(playersRemaining / 9));
+  const tablesRemaining = Math.min(tableCap, Math.max(1, Math.ceil(playersRemaining / (Number(maxSeatsPerTable) || 9))));
   const lateRegLevels = Number(tournament?.late_registration_levels) || 6;
 
   return {
     computedLevel,
     levelTimeRemaining,
+    levelStartedAt,
     lateRegOpen: computedLevel <= lateRegLevels,
     entries,
     playersRemaining,
@@ -1002,7 +1126,7 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
     }
 
     const cleanCount = members.length - deletedMembers;
-    if (venueId === JAQK_VENUE_ID && cleanCount < 8) {
+    if (venueId === JAQK_VENUE_ID && cleanCount < 90) {
       const existingNumbers = new Set(members.map((m) => String(m.member_number || '')));
       const missingSeeds = JAQK_SEED_MEMBERS
         .filter((seed) => !existingNumbers.has(seed.member_number))
@@ -1095,10 +1219,1039 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
   return { deletedMembers, deletedWaitlist, deletedTournaments, renamedStaff };
 }
 
+async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, nowIso, managerStaffId }) {
+  try {
+    const todayChicago = formatChicagoDateKey(nowDate);
+    const { data: existingSettings, error: readErr } = await supabaseAdmin
+      .from('commander_venue_settings')
+      .select('venue_id, room_open, show_player_names_on_display, desk_customization')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .maybeSingle();
+    if (readErr) {
+      console.warn('[clubJaqkDemo24x7] venue settings read warning:', readErr.message || readErr);
+    }
+
+    const baseDesk =
+      existingSettings?.desk_customization && typeof existingSettings.desk_customization === 'object' && !Array.isArray(existingSettings.desk_customization)
+        ? { ...existingSettings.desk_customization }
+        : {};
+    const baseTc =
+      baseDesk.tc_config && typeof baseDesk.tc_config === 'object' && !Array.isArray(baseDesk.tc_config)
+        ? { ...baseDesk.tc_config }
+        : {};
+    const prevOpen =
+      baseTc.last_open_day && typeof baseTc.last_open_day === 'object' && !Array.isArray(baseTc.last_open_day)
+        ? baseTc.last_open_day
+        : null;
+    const prevOpenedMs = prevOpen?.opened_at ? Date.parse(prevOpen.opened_at) : NaN;
+    const needsOpenRefresh =
+      existingSettings?.room_open !== true
+      || prevOpen?.business_date !== todayChicago
+      || !Number.isFinite(prevOpenedMs)
+      || nowMs - prevOpenedMs > 14 * 3600 * 1000
+      || String(prevOpen?.opened_by_name || '').toUpperCase().includes('BEKAVAC');
+
+    const freshOpenedIso = new Date(nowMs - 90 * 60 * 1000).toISOString();
+    const nextTc = {
+      ...baseTc,
+      room_status: 'open',
+      last_open_day: needsOpenRefresh
+        ? {
+            business_date: todayChicago,
+            opened_at: freshOpenedIso,
+            opened_by: managerStaffId || null,
+            opened_by_name: JAQK_DEMO_DISPLAY_NAME,
+            opening_bank: 25000,
+            operation_id: buildDeterministicUuid(Number(todayChicago.replace(/-/g, ''))),
+            preset_id: null,
+            preset_name: null,
+            notes: '24/7 Live Sample Floor Shift',
+            verified_staff: true,
+            verified_promos: true,
+            verified_devices: true,
+          }
+        : prevOpen,
+    };
+
+    if (nextTc.fleet_power_mode && typeof nextTc.fleet_power_mode === 'object') {
+      if (String(nextTc.fleet_power_mode.updated_by || '').toUpperCase().includes('BEKAVAC')) {
+        nextTc.fleet_power_mode = { ...nextTc.fleet_power_mode, updated_by: JAQK_DEMO_DISPLAY_NAME };
+      }
+    }
+
+    const rawTicker = String(baseDesk.tickerMessage || '');
+    const cleanTicker =
+      !rawTicker || /\btest\b/i.test(rawTicker)
+        ? 'Club JAQK 24/7 Live Poker Room - Cash Games & Daily GTD Tournaments Running Now'
+        : rawTicker;
+
+    const nextDesk = {
+      ...baseDesk,
+      tc_config: nextTc,
+      tickerMessage: cleanTicker,
+      ...(String(baseDesk.dismissed_floor_alerts_updated_by || '').toUpperCase().includes('BEKAVAC')
+        ? { dismissed_floor_alerts_updated_by: JAQK_DEMO_DISPLAY_NAME }
+        : {}),
+    };
+
+    if (
+      existingSettings
+      && existingSettings.room_open === true
+      && existingSettings.show_player_names_on_display === true
+      && !needsOpenRefresh
+      && cleanTicker === rawTicker
+    ) {
+      return;
+    }
+
+    if (existingSettings) {
+      const { error: updErr } = await supabaseAdmin
+        .from('commander_venue_settings')
+        .update({
+          room_open: true,
+          show_player_names_on_display: true,
+          desk_customization: nextDesk,
+          updated_at: nowIso,
+        })
+        .eq('venue_id', JAQK_VENUE_ID);
+      if (updErr) {
+        console.warn('[clubJaqkDemo24x7] venue settings open-day update warning:', updErr.message || updErr);
+      }
+    } else {
+      const { error: insErr } = await supabaseAdmin
+        .from('commander_venue_settings')
+        .insert({
+          venue_id: JAQK_VENUE_ID,
+          room_open: true,
+          show_player_names_on_display: true,
+          desk_customization: nextDesk,
+          updated_at: nowIso,
+        });
+      if (insErr) {
+        console.warn('[clubJaqkDemo24x7] venue settings open-day insert warning:', insErr.message || insErr);
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] open business day sync warning:', err?.message || err);
+  }
+}
+
+async function syncCashSeatsAndLiveSessions(
+  supabaseAdmin,
+  { runningGames, tablesById, cashMemberPool, validProfileIds, nowMs, nowIso, breathBucket, forceReset },
+) {
+  let seatedCashPlayersCount = 0;
+  try {
+    const desiredSeatMap = new Map();
+    const desiredByGame = new Map();
+    const usedMemberIds = new Set();
+    let memberCursor = 0;
+
+    for (let gIdx = 0; gIdx < runningGames.length; gIdx += 1) {
+      const game = runningGames[gIdx];
+      const tbl = game.table_id ? tablesById.get(String(game.table_id)) : null;
+      if (!tbl) continue;
+      const tableNum = Number(tbl.table_number);
+      const maxSeats = Math.min(9, Math.max(7, Number(tbl.max_seats || game.max_players) || 9));
+      const targetPlayers = Math.min(maxSeats, Math.max(7, Number(game.current_players) || 8));
+      const gameSeats = [];
+
+      for (let seatNum = 1; seatNum <= targetPlayers; seatNum += 1) {
+        let pickedMember = null;
+        for (let tries = 0; tries < cashMemberPool.length; tries += 1) {
+          const candidate = cashMemberPool[memberCursor % cashMemberPool.length];
+          memberCursor += 1;
+          if (candidate && !usedMemberIds.has(String(candidate.id))) {
+            pickedMember = candidate;
+            usedMemberIds.add(String(candidate.id));
+            break;
+          }
+        }
+        if (!pickedMember) break;
+
+        const playerName = `${pickedMember.first_name || ''} ${pickedMember.last_name || ''}`.trim() || 'Club Member';
+        const stackChips = computeRealisticCashStack(game.min_buyin, game.max_buyin, gIdx, seatNum, breathBucket);
+        const startedAt = new Date(nowMs - (22 + ((gIdx * 13 + seatNum * 11) % 125)) * 60 * 1000).toISOString();
+        const profileUserId =
+          pickedMember.user_id && validProfileIds.has(String(pickedMember.user_id))
+            ? pickedMember.user_id
+            : null;
+        const entry = {
+          table_number: tableNum,
+          seat_number: seatNum,
+          game_id: game.id,
+          member: pickedMember,
+          player_id: profileUserId,
+          player_name: playerName,
+          current_chips: stackChips,
+          started_at: startedAt,
+        };
+        desiredSeatMap.set(`${tableNum}:${seatNum}`, entry);
+        gameSeats.push(entry);
+      }
+      desiredByGame.set(String(game.id), { tableNum, maxSeats, seats: gameSeats });
+    }
+
+    seatedCashPlayersCount = desiredSeatMap.size;
+
+    // 1. Sync commander_table_sessions first (end vacated/mismatched sessions BEFORE inserting new ones
+    //    so idx_active_seat_unique & idx_active_member_unique never collide).
+    const { data: existingSessionsRaw, error: sessReadErr } = await supabaseAdmin
+      .from('commander_table_sessions')
+      .select('id, venue_id, table_number, seat_number, member_id, player_name, status, started_at, time_allocated_minutes, time_added_minutes, current_chips')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .in('status', ['active', 'paused', 'meal_break'])
+      .limit(400);
+    if (sessReadErr) {
+      console.warn('[clubJaqkDemo24x7] table sessions read warning:', sessReadErr.message || sessReadErr);
+    }
+
+    const existingSessions = Array.isArray(existingSessionsRaw) ? existingSessionsRaw : [];
+    const retainedBySeatKey = new Map();
+    const retainedMemberIds = new Set();
+
+    for (const sess of existingSessions) {
+      const seatKey = `${Number(sess.table_number)}:${Number(sess.seat_number)}`;
+      const desired = desiredSeatMap.get(seatKey);
+      const memberKey = sess.member_id ? String(sess.member_id) : '';
+      const matchesDesired =
+        !forceReset
+        && desired
+        && sess.status === 'active'
+        && memberKey
+        && memberKey === String(desired.member.id)
+        && !retainedBySeatKey.has(seatKey)
+        && !retainedMemberIds.has(memberKey);
+
+      if (matchesDesired) {
+        retainedBySeatKey.set(seatKey, sess);
+        retainedMemberIds.add(memberKey);
+      } else {
+        const { error: endSessErr } = await supabaseAdmin
+          .from('commander_table_sessions')
+          .update({
+            status: 'ended',
+            ended_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', sess.id)
+          .eq('venue_id', JAQK_VENUE_ID);
+        if (endSessErr) {
+          console.warn('[clubJaqkDemo24x7] end vacated table session warning:', endSessErr.message || endSessErr);
+        }
+      }
+    }
+
+    const sessionsToInsert = [];
+    for (const [seatKey, desired] of desiredSeatMap.entries()) {
+      const existing = retainedBySeatKey.get(seatKey);
+      if (existing) {
+        const startedMs = Date.parse(existing.started_at);
+        const allocMins = (Number(existing.time_allocated_minutes) || 240) + (Number(existing.time_added_minutes) || 0);
+        const remainingMs = Number.isFinite(startedMs) ? startedMs + allocMins * 60000 - nowMs : 0;
+        if (remainingMs < 45 * 60 * 1000 || existing.current_chips == null) {
+          const { error: topUpErr } = await supabaseAdmin
+            .from('commander_table_sessions')
+            .update({
+              time_allocated_minutes: (Number(existing.time_allocated_minutes) || 240) + 180,
+              current_chips: desired.current_chips,
+              updated_at: nowIso,
+            })
+            .eq('id', existing.id)
+            .eq('venue_id', JAQK_VENUE_ID);
+          if (topUpErr) {
+            console.warn('[clubJaqkDemo24x7] top-up table session warning:', topUpErr.message || topUpErr);
+          }
+        }
+      } else {
+        sessionsToInsert.push({
+          venue_id: JAQK_VENUE_ID,
+          table_number: desired.table_number,
+          seat_number: desired.seat_number,
+          member_id: desired.member.id || null,
+          member_number: desired.member.member_number || null,
+          membership_tier: desired.member.membership_tier || 'standard',
+          player_name: desired.player_name,
+          status: 'active',
+          started_at: desired.started_at,
+          time_allocated_minutes: 240,
+          time_added_minutes: 0,
+          rate_per_hour: 13,
+          amount_paid: 39,
+          current_chips: desired.current_chips,
+          missed_blinds: 0,
+          created_at: desired.started_at,
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    if (sessionsToInsert.length > 0) {
+      const { error: insSessErr } = await supabaseAdmin
+        .from('commander_table_sessions')
+        .insert(sessionsToInsert);
+      if (insSessErr) {
+        console.warn('[clubJaqkDemo24x7] insert table sessions warning:', insSessErr.message || insSessErr);
+      }
+    }
+
+    // 2. Sync physical commander_table_seats (authoritative cash seat array on GET /api/commander/tables)
+    const { data: existingSeatsRaw, error: seatsReadErr } = await supabaseAdmin
+      .from('commander_table_seats')
+      .select('table_number, seat_number, status, member_id, player_name, seated_at, current_chips')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .limit(500);
+    if (seatsReadErr) {
+      console.warn('[clubJaqkDemo24x7] table seats read warning:', seatsReadErr.message || seatsReadErr);
+    }
+
+    const existingSeats = Array.isArray(existingSeatsRaw) ? existingSeatsRaw : [];
+    const existingSeatByKey = new Map();
+    for (const s of existingSeats) {
+      const seatKey = `${Number(s.table_number)}:${Number(s.seat_number)}`;
+      existingSeatByKey.set(seatKey, s);
+      if (!desiredSeatMap.has(seatKey) && s.status !== 'empty') {
+        const { error: clearSeatErr } = await supabaseAdmin
+          .from('commander_table_seats')
+          .update({
+            status: 'empty',
+            player_name: null,
+            member_id: null,
+            seated_at: null,
+            current_chips: null,
+            away_status: null,
+            away_since: null,
+            missed_blinds: 0,
+          })
+          .eq('venue_id', JAQK_VENUE_ID)
+          .eq('table_number', Number(s.table_number))
+          .eq('seat_number', Number(s.seat_number));
+        if (clearSeatErr) {
+          console.warn('[clubJaqkDemo24x7] vacate table seat warning:', clearSeatErr.message || clearSeatErr);
+        }
+      }
+    }
+
+    const seatsToInsert = [];
+    let occCounter = 1;
+    for (const [seatKey, desired] of desiredSeatMap.entries()) {
+      occCounter += 1;
+      const existingSeat = existingSeatByKey.get(seatKey);
+      if (existingSeat) {
+        const sameOccupant =
+          !forceReset
+          && existingSeat.status === 'occupied'
+          && String(existingSeat.member_id || '') === String(desired.member.id || '')
+          && existingSeat.player_name === desired.player_name;
+        if (!sameOccupant || existingSeat.current_chips == null) {
+          const { error: updSeatErr } = await supabaseAdmin
+            .from('commander_table_seats')
+            .update({
+              status: 'occupied',
+              player_name: desired.player_name,
+              member_id: desired.member.id || null,
+              seated_at: sameOccupant && existingSeat.seated_at ? existingSeat.seated_at : desired.started_at,
+              current_chips: desired.current_chips,
+              away_status: null,
+              away_since: null,
+              missed_blinds: 0,
+              occupancy_id: buildDeterministicUuid(nowMs % 1000000 + occCounter),
+            })
+            .eq('venue_id', JAQK_VENUE_ID)
+            .eq('table_number', desired.table_number)
+            .eq('seat_number', desired.seat_number);
+          if (updSeatErr) {
+            console.warn('[clubJaqkDemo24x7] update table seat warning:', updSeatErr.message || updSeatErr);
+          }
+        }
+      } else {
+        seatsToInsert.push({
+          venue_id: JAQK_VENUE_ID,
+          table_number: desired.table_number,
+          seat_number: desired.seat_number,
+          status: 'occupied',
+          player_name: desired.player_name,
+          member_id: desired.member.id || null,
+          seated_at: desired.started_at,
+          current_chips: desired.current_chips,
+          away_status: null,
+          away_since: null,
+          missed_blinds: 0,
+        });
+      }
+    }
+
+    if (seatsToInsert.length > 0) {
+      const { error: insSeatsErr } = await supabaseAdmin
+        .from('commander_table_seats')
+        .insert(seatsToInsert);
+      if (insSeatsErr) {
+        for (const singleSeat of seatsToInsert) {
+          await supabaseAdmin
+            .from('commander_table_seats')
+            .upsert(singleSeat, { onConflict: 'venue_id,table_number,seat_number' });
+        }
+      }
+    }
+
+    // 3. Mirror game-level commander_seats so game-detail & analytics views agree 1-for-1
+    const activeGameIds = [...desiredByGame.keys()];
+    if (activeGameIds.length > 0) {
+      const { data: existingGameSeatsRaw } = await supabaseAdmin
+        .from('commander_seats')
+        .select('id, game_id, seat_number, status, player_name')
+        .in('game_id', activeGameIds)
+        .limit(300);
+      const existingGameSeatMap = new Map(
+        (Array.isArray(existingGameSeatsRaw) ? existingGameSeatsRaw : []).map((gs) => [
+          `${gs.game_id}:${Number(gs.seat_number)}`,
+          gs,
+        ]),
+      );
+
+      const gameSeatsToInsert = [];
+      for (const [gameId, info] of desiredByGame.entries()) {
+        const bySeatNum = new Map(info.seats.map((s) => [s.seat_number, s]));
+        for (let seatNum = 1; seatNum <= info.maxSeats; seatNum += 1) {
+          const desired = bySeatNum.get(seatNum) || null;
+          const existingGs = existingGameSeatMap.get(`${gameId}:${seatNum}`);
+          if (desired) {
+            if (existingGs) {
+              if (existingGs.status !== 'occupied' || existingGs.player_name !== desired.player_name) {
+                await supabaseAdmin
+                  .from('commander_seats')
+                  .update({
+                    status: 'occupied',
+                    player_id: desired.player_id,
+                    player_name: desired.player_name,
+                    buyin_amount: desired.current_chips,
+                    seated_at: desired.started_at,
+                    away_since: null,
+                  })
+                  .eq('id', existingGs.id);
+              }
+            } else {
+              gameSeatsToInsert.push({
+                game_id: gameId,
+                seat_number: seatNum,
+                status: 'occupied',
+                player_id: desired.player_id,
+                player_name: desired.player_name,
+                buyin_amount: desired.current_chips,
+                seated_at: desired.started_at,
+              });
+            }
+          } else if (existingGs && existingGs.status !== 'empty') {
+            await supabaseAdmin
+              .from('commander_seats')
+              .update({
+                status: 'empty',
+                player_id: null,
+                player_name: null,
+                buyin_amount: null,
+                seated_at: null,
+                away_since: null,
+              })
+              .eq('id', existingGs.id);
+          }
+        }
+      }
+      if (gameSeatsToInsert.length > 0) {
+        const { error: gsInsErr } = await supabaseAdmin
+          .from('commander_seats')
+          .insert(gameSeatsToInsert);
+        if (gsInsErr) {
+          console.warn('[clubJaqkDemo24x7] game seats insert warning:', gsInsErr.message || gsInsErr);
+        }
+      }
+    }
+
+    // 4. Maintain active commander_player_sessions + today commander_checkins for GET /api/commander/sessions
+    const { data: activePlayerSessRaw } = await supabaseAdmin
+      .from('commander_player_sessions')
+      .select('id, player_name, check_in_at, status')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .eq('status', 'active')
+      .limit(200);
+    const activePlayerSess = Array.isArray(activePlayerSessRaw) ? activePlayerSessRaw : [];
+    const stalePlayerCutoffMs = nowMs - 10 * 3600 * 1000;
+    const activeNames = new Set();
+
+    for (const ps of activePlayerSess) {
+      const checkInMs = ps.check_in_at ? Date.parse(ps.check_in_at) : NaN;
+      const isSynthetic = isSyntheticCommanderPersonName(ps.player_name);
+      if (forceReset || isSynthetic || (Number.isFinite(checkInMs) && checkInMs < stalePlayerCutoffMs)) {
+        await supabaseAdmin
+          .from('commander_player_sessions')
+          .update({ status: 'completed', check_out_at: nowIso })
+          .eq('id', ps.id)
+          .eq('venue_id', JAQK_VENUE_ID);
+      } else if (ps.player_name) {
+        activeNames.add(ps.player_name);
+      }
+    }
+
+    if (activeNames.size < desiredSeatMap.size) {
+      const psToInsert = [];
+      for (const desired of desiredSeatMap.values()) {
+        if (activeNames.size >= desiredSeatMap.size) break;
+        if (activeNames.has(desired.player_name)) continue;
+        activeNames.add(desired.player_name);
+        psToInsert.push({
+          venue_id: JAQK_VENUE_ID,
+          player_id: desired.player_id,
+          player_name: desired.player_name,
+          status: 'active',
+          check_in_at: desired.started_at,
+          total_buyin: desired.current_chips,
+          games_played: 1,
+        });
+      }
+      if (psToInsert.length > 0) {
+        const { error: psInsErr } = await supabaseAdmin
+          .from('commander_player_sessions')
+          .insert(psToInsert);
+        if (psInsErr) {
+          console.warn('[clubJaqkDemo24x7] player sessions insert warning:', psInsErr.message || psInsErr);
+        }
+      }
+    }
+
+    // Today's check-ins
+    const recentCheckinCutoffIso = new Date(nowMs - 12 * 3600 * 1000).toISOString();
+    const { data: recentCheckins } = await supabaseAdmin
+      .from('commander_checkins')
+      .select('id, member_id')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .gte('checked_in_at', recentCheckinCutoffIso)
+      .limit(120);
+    const checkedInMemberIds = new Set(
+      (Array.isArray(recentCheckins) ? recentCheckins : []).map((c) => String(c.member_id || '')),
+    );
+    if (checkedInMemberIds.size < 24) {
+      const checkinsToInsert = [];
+      for (const desired of desiredSeatMap.values()) {
+        if (!desired.member?.id) continue;
+        const mKey = String(desired.member.id);
+        if (checkedInMemberIds.has(mKey)) continue;
+        checkedInMemberIds.add(mKey);
+        checkinsToInsert.push({
+          venue_id: JAQK_VENUE_ID,
+          member_id: desired.member.id,
+          checked_in_at: desired.started_at,
+        });
+        if (checkedInMemberIds.size >= 40) break;
+      }
+      if (checkinsToInsert.length > 0) {
+        await supabaseAdmin.from('commander_checkins').insert(checkinsToInsert);
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] cash seats & sessions sync warning:', err?.message || err);
+  }
+
+  return seatedCashPlayersCount;
+}
+
+async function finalizeTournamentEntriesForCompletedEvent(
+  supabaseAdmin,
+  { tournament, memberPool, cashierStaffId, nowIso },
+) {
+  if (!tournament?.id) return;
+  try {
+    const startingChips = Math.max(5000, Number(tournament.starting_chips) || 20000);
+    const totalEntries = Math.min(32, Math.max(12, Number(tournament.current_entries) || 24));
+    const totalChips = totalEntries * startingChips;
+    const regIso = tournament.actual_start || tournament.scheduled_start || nowIso;
+    const endIso = tournament.ended_at || nowIso;
+
+    const { data: existingRaw } = await supabaseAdmin
+      .from('commander_tournament_entries')
+      .select('id, status, finish_position')
+      .eq('tournament_id', tournament.id)
+      .limit(200);
+    const existing = Array.isArray(existingRaw) ? existingRaw : [];
+
+    // Already finalized with a winner and zero live seat locks
+    const hasLiveLocks = existing.some((e) => ['registered', 'seated', 'active', 'bagged'].includes(String(e.status || '')));
+    if (existing.length >= 10 && !hasLiveLocks) {
+      return;
+    }
+
+    if (existing.length > 0) {
+      await supabaseAdmin
+        .from('commander_tournament_entries')
+        .delete()
+        .eq('tournament_id', tournament.id);
+    }
+
+    const payoutByPlace = new Map(JAQK_SAMPLE_FINAL_PAYOUTS.map((p) => [Number(p.place), p]));
+    const rows = [];
+    for (let idx = 0; idx < totalEntries; idx += 1) {
+      const place = idx + 1;
+      const payoutSpec = payoutByPlace.get(place) || null;
+      const member = memberPool[idx % memberPool.length];
+      const fallbackName = member
+        ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
+        : `Player ${place}`;
+      const playerName = payoutSpec?.player_name || fallbackName;
+      rows.push({
+        tournament_id: tournament.id,
+        player_id: null,
+        player_name: playerName,
+        player_phone: `+1555900${String(3100 + idx)}`,
+        status: place === 1 ? 'winner' : 'eliminated',
+        table_number: null,
+        seat_number: null,
+        current_chips: place === 1 ? totalChips : 0,
+        registration_method: 'walk_in',
+        payment_method: 'cash',
+        cashier_staff_id: cashierStaffId || null,
+        rebuy_count: 0,
+        rebuy_fees: 0,
+        addon_taken: false,
+        finish_position: place,
+        eliminated_at: place === 1 ? null : endIso,
+        payout_position: payoutSpec ? place : null,
+        payout_amount: payoutSpec ? payoutSpec.amount : null,
+        payout_status: payoutSpec ? 'paid' : null,
+        paid_at: payoutSpec ? endIso : null,
+        registered_at: regIso,
+        metadata: {
+          verified: true,
+          verified_at: regIso,
+          cage_registered_at: regIso,
+          demo_seed: true,
+        },
+      });
+    }
+
+    const { error: insErr } = await supabaseAdmin
+      .from('commander_tournament_entries')
+      .insert(rows);
+    if (insErr) {
+      console.warn('[clubJaqkDemo24x7] completed tournament entries seed warning:', insErr.message || insErr);
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] finalize completed entries warning:', err?.message || err);
+  }
+}
+
+async function syncRunningTournamentEntries(
+  supabaseAdmin,
+  { tournament, assignedTables, totalEntries, activePlayers, memberPool, cashierStaffId, nowMs, nowIso, seedOffset = 0, forceReset = false },
+) {
+  if (!tournament?.id || !Array.isArray(assignedTables) || assignedTables.length === 0) return 0;
+  try {
+    const startingChips = Math.max(5000, Number(tournament.starting_chips) || 25000);
+    const tableNums = assignedTables.map((t) => Number(t.table_number)).filter((n) => Number.isInteger(n) && n > 0);
+    if (tableNums.length === 0) return 0;
+
+    const maxCapacity = tableNums.length * 9;
+    const safeActive = Math.min(maxCapacity, Math.max(tableNums.length * 4, Math.min(totalEntries, activePlayers)));
+    const safeTotal = Math.max(safeActive, totalEntries);
+    const totalIssuedChips = safeTotal * startingChips;
+    const exactStacks = distributeExactTournamentStacks(totalIssuedChips, safeActive, seedOffset);
+    const regBaseMs = Date.parse(tournament.actual_start || tournament.scheduled_start) || (nowMs - 40 * 60 * 1000);
+    const regBaseIso = new Date(regBaseMs).toISOString();
+
+    // Balanced round-robin seating across assigned tournament tables so maxCount - minCount <= 1
+    const seatAssignments = [];
+    for (let idx = 0; idx < safeActive; idx += 1) {
+      const tblNum = tableNums[idx % tableNums.length];
+      const seatNum = 1 + Math.floor(idx / tableNums.length);
+      seatAssignments.push({ table_number: tblNum, seat_number: seatNum });
+    }
+
+    const { data: existingRaw, error: readErr } = await supabaseAdmin
+      .from('commander_tournament_entries')
+      .select('id, player_name, status, table_number, seat_number, current_chips, finish_position, metadata')
+      .eq('tournament_id', tournament.id)
+      .order('created_at', { ascending: true })
+      .limit(300);
+    if (readErr) {
+      console.warn('[clubJaqkDemo24x7] running tournament entries read warning:', readErr.message || readErr);
+    }
+    const existing = Array.isArray(existingRaw) ? existingRaw : [];
+
+    // Seed or re-seed cleanly when empty, wrong entry count, or forceReset
+    if (forceReset || existing.length !== safeTotal) {
+      if (existing.length > 0) {
+        await supabaseAdmin
+          .from('commander_tournament_entries')
+          .delete()
+          .eq('tournament_id', tournament.id);
+      }
+
+      const rowsToInsert = [];
+      const isBounty = Number(tournament.bounty_amount) > 0;
+      for (let idx = 0; idx < safeTotal; idx += 1) {
+        const member = memberPool[(idx + seedOffset) % memberPool.length];
+        const playerName = member
+          ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
+          : `Entrant ${idx + 1}`;
+        const regAt = new Date(regBaseMs - (safeTotal - idx) * 45000).toISOString();
+
+        if (idx < safeActive) {
+          const chair = seatAssignments[idx];
+          rowsToInsert.push({
+            tournament_id: tournament.id,
+            player_id: null,
+            player_name: playerName,
+            player_phone: `+1555900${String(2100 + seedOffset * 100 + idx)}`,
+            status: 'active',
+            table_number: chair.table_number,
+            seat_number: chair.seat_number,
+            current_chips: exactStacks[idx],
+            registration_method: 'walk_in',
+            payment_method: 'cash',
+            cashier_staff_id: cashierStaffId || null,
+            rebuy_count: 0,
+            rebuy_fees: 0,
+            addon_taken: false,
+            bounties_collected: isBounty ? (idx % 4 === 0 ? 1 : 0) : 0,
+            registered_at: regAt,
+            metadata: {
+              verified: true,
+              verified_at: regBaseIso,
+              cage_registered_at: regBaseIso,
+              demo_seed: true,
+            },
+          });
+        } else {
+          const finishPos = idx + 1;
+          const elimAt = new Date(regBaseMs + (safeTotal - idx) * 90000).toISOString();
+          rowsToInsert.push({
+            tournament_id: tournament.id,
+            player_id: null,
+            player_name: playerName,
+            player_phone: `+1555900${String(2100 + seedOffset * 100 + idx)}`,
+            status: 'eliminated',
+            table_number: null,
+            seat_number: null,
+            current_chips: 0,
+            finish_position: finishPos,
+            eliminated_at: elimAt,
+            registration_method: 'walk_in',
+            payment_method: 'cash',
+            cashier_staff_id: cashierStaffId || null,
+            rebuy_count: 0,
+            rebuy_fees: 0,
+            addon_taken: false,
+            bounties_collected: 0,
+            registered_at: regAt,
+            metadata: {
+              verified: true,
+              verified_at: regBaseIso,
+              cage_registered_at: regBaseIso,
+              demo_seed: true,
+            },
+          });
+        }
+      }
+
+      const { error: insErr } = await supabaseAdmin
+        .from('commander_tournament_entries')
+        .insert(rowsToInsert);
+      if (insErr) {
+        console.warn('[clubJaqkDemo24x7] running tournament entries insert warning:', insErr.message || insErr);
+        return 0;
+      }
+      return safeActive;
+    }
+
+    // Incremental tick: if level advanced and fewer active players remain, bust excess active rows
+    // and redistribute their chips to surviving players so total chips stay conserved at totalIssuedChips.
+    const liveEntries = existing.filter((e) => ['registered', 'seated', 'active'].includes(String(e.status || '')));
+    if (liveEntries.length > safeActive) {
+      const usedFinishPositions = new Set(
+        existing.map((e) => Number(e.finish_position)).filter((n) => Number.isInteger(n) && n > 0),
+      );
+      let nextFinishPos = liveEntries.length;
+      const survivors = liveEntries.slice(0, safeActive);
+      const busting = liveEntries.slice(safeActive);
+
+      for (const bust of busting) {
+        while (usedFinishPositions.has(nextFinishPos) && nextFinishPos > 1) {
+          nextFinishPos -= 1;
+        }
+        usedFinishPositions.add(nextFinishPos);
+        await supabaseAdmin
+          .from('commander_tournament_entries')
+          .update({
+            status: 'eliminated',
+            table_number: null,
+            seat_number: null,
+            current_chips: 0,
+            finish_position: nextFinishPos,
+            eliminated_at: nowIso,
+          })
+          .eq('id', bust.id)
+          .eq('tournament_id', tournament.id);
+        nextFinishPos = Math.max(2, nextFinishPos - 1);
+      }
+
+      for (let sIdx = 0; sIdx < survivors.length; sIdx += 1) {
+        const surv = survivors[sIdx];
+        const baseMeta = surv.metadata && typeof surv.metadata === 'object' ? surv.metadata : {};
+        await supabaseAdmin
+          .from('commander_tournament_entries')
+          .update({
+            status: 'active',
+            current_chips: exactStacks[sIdx],
+            metadata: {
+              ...baseMeta,
+              verified: true,
+              chip_override: { reason: 'Tournament Level Elimination Chip Conservation' },
+            },
+          })
+          .eq('id', surv.id)
+          .eq('tournament_id', tournament.id);
+      }
+      return survivors.length;
+    }
+
+    return liveEntries.length;
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] syncRunningTournamentEntries warning:', err?.message || err);
+    return 0;
+  }
+}
+
+async function syncRegisteringTournamentEntries(
+  supabaseAdmin,
+  { tournament, targetEntries = 22, memberPool, cashierStaffId, nowMs, forceReset = false },
+) {
+  if (!tournament?.id) return 0;
+  try {
+    const startingChips = Math.max(5000, Number(tournament.starting_chips) || 20000);
+    const { data: existingRaw } = await supabaseAdmin
+      .from('commander_tournament_entries')
+      .select('id, status')
+      .eq('tournament_id', tournament.id)
+      .neq('status', 'cancelled')
+      .limit(150);
+    const existing = Array.isArray(existingRaw) ? existingRaw : [];
+
+    if (!forceReset && existing.length >= 16) {
+      return existing.length;
+    }
+
+    if (existing.length > 0) {
+      await supabaseAdmin
+        .from('commander_tournament_entries')
+        .delete()
+        .eq('tournament_id', tournament.id);
+    }
+
+    const rows = [];
+    for (let idx = 0; idx < targetEntries; idx += 1) {
+      const member = memberPool[idx % memberPool.length];
+      const playerName = member
+        ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
+        : `Registered Player ${idx + 1}`;
+      const regIso = new Date(nowMs - (targetEntries - idx) * 120000).toISOString();
+      rows.push({
+        tournament_id: tournament.id,
+        player_id: null,
+        player_name: playerName,
+        player_phone: `+1555900${String(2800 + idx)}`,
+        status: 'registered',
+        table_number: null,
+        seat_number: null,
+        current_chips: startingChips,
+        registration_method: idx % 3 === 0 ? 'app' : 'walk_in',
+        payment_method: 'cash',
+        cashier_staff_id: cashierStaffId || null,
+        rebuy_count: 0,
+        rebuy_fees: 0,
+        addon_taken: false,
+        registered_at: regIso,
+        metadata: {
+          cage_registered_at: regIso,
+          demo_seed: true,
+        },
+      });
+    }
+
+    const { error: insErr } = await supabaseAdmin
+      .from('commander_tournament_entries')
+      .insert(rows);
+    if (insErr) {
+      console.warn('[clubJaqkDemo24x7] registering tournament entries insert warning:', insErr.message || insErr);
+      return 0;
+    }
+    return rows.length;
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] syncRegisteringTournamentEntries warning:', err?.message || err);
+    return 0;
+  }
+}
+
+async function syncActiveDealerRotations(
+  supabaseAdmin,
+  { activeTables, dealers, dealerBucket, todayChicago, nowMs, nowIso },
+) {
+  if (!Array.isArray(dealers) || dealers.length === 0) return;
+  try {
+    const { data: openRotationsRaw } = await supabaseAdmin
+      .from('commander_dealer_rotations')
+      .select('id, table_id, table_number, dealer_id, started_at')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .is('ended_at', null)
+      .limit(100);
+    const openRotations = Array.isArray(openRotationsRaw) ? openRotationsRaw : [];
+
+    const desiredByTableNum = new Map();
+    activeTables.forEach((slot, idx) => {
+      const dealer = dealers[(dealerBucket + idx) % dealers.length];
+      if (!dealer || !slot?.table) return;
+      desiredByTableNum.set(Number(slot.table.table_number), {
+        table: slot.table,
+        gameId: slot.gameId || null,
+        dealer,
+      });
+    });
+
+    const keptTableNums = new Set();
+    for (const rot of openRotations) {
+      const tNum = Number(rot.table_number);
+      const desired = desiredByTableNum.get(tNum);
+      const startedMs = rot.started_at ? Date.parse(rot.started_at) : NaN;
+      const pushFresh = Number.isFinite(startedMs) && nowMs - startedMs < 35 * 60 * 1000;
+      if (
+        desired
+        && String(rot.dealer_id || '') === String(desired.dealer.id)
+        && pushFresh
+        && !keptTableNums.has(tNum)
+      ) {
+        keptTableNums.add(tNum);
+      } else {
+        await supabaseAdmin
+          .from('commander_dealer_rotations')
+          .update({ ended_at: nowIso })
+          .eq('id', rot.id)
+          .eq('venue_id', JAQK_VENUE_ID);
+      }
+    }
+
+    const rotationsToInsert = [];
+    let idx = 0;
+    for (const [tNum, desired] of desiredByTableNum.entries()) {
+      idx += 1;
+      if (keptTableNums.has(tNum)) continue;
+      rotationsToInsert.push({
+        venue_id: JAQK_VENUE_ID,
+        table_id: desired.table.id,
+        table_number: tNum,
+        game_id: desired.gameId,
+        dealer_id: desired.dealer.id,
+        dealer_name: desired.dealer.display_name || 'Club Dealer',
+        rotation_date: todayChicago,
+        started_at: new Date(nowMs - ((idx * 3) % 18 + 4) * 60 * 1000).toISOString(),
+        ended_at: null,
+      });
+    }
+
+    if (rotationsToInsert.length > 0) {
+      const { error: rotInsErr } = await supabaseAdmin
+        .from('commander_dealer_rotations')
+        .insert(rotationsToInsert);
+      if (rotInsErr) {
+        console.warn('[clubJaqkDemo24x7] dealer rotations insert warning:', rotInsErr.message || rotInsErr);
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] dealer rotations sync warning:', err?.message || err);
+  }
+}
+
+async function ensureDailyCageTransactions(
+  supabaseAdmin,
+  { todayChicago, cashMemberPool, cashierStaffId, nowMs },
+) {
+  try {
+    const recentCutoffIso = new Date(nowMs - 14 * 3600 * 1000).toISOString();
+    const { data: recentTxRaw } = await supabaseAdmin
+      .from('commander_cash_transactions')
+      .select('id, idempotency_key')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .gte('created_at', recentCutoffIso)
+      .limit(40);
+    const recentTx = Array.isArray(recentTxRaw) ? recentTxRaw : [];
+    if (recentTx.length >= 10) return;
+
+    const existingKeys = new Set(recentTx.map((t) => String(t.idempotency_key || '')).filter(Boolean));
+    const specs = [
+      { slot: '01', type: 'buy_in', amount: 500, table_number: 2, seat_number: 1, minsAgo: 175 },
+      { slot: '02', type: 'buy_in', amount: 1500, table_number: 3, seat_number: 2, minsAgo: 162 },
+      { slot: '03', type: 'buy_in', amount: 1000, table_number: 4, seat_number: 3, minsAgo: 148 },
+      { slot: '04', type: 'buy_in', amount: 2500, table_number: 8, seat_number: 1, minsAgo: 135 },
+      { slot: '05', type: 'buy_in', amount: 5000, table_number: 12, seat_number: 2, minsAgo: 120 },
+      { slot: '06', type: 'add_on', amount: 1000, table_number: 3, seat_number: 5, minsAgo: 104 },
+      { slot: '07', type: 'time_purchase', amount: 165, table_number: 1, seat_number: 4, minsAgo: 92 },
+      { slot: '08', type: 'cash_out', amount: 1420, table_number: 2, seat_number: 6, minsAgo: 78 },
+      { slot: '09', type: 'buy_in', amount: 3000, table_number: 12, seat_number: 4, minsAgo: 64 },
+      { slot: '10', type: 'buy_in', amount: 2000, table_number: 8, seat_number: 5, minsAgo: 49 },
+      { slot: '11', type: 'cash_out', amount: 2395, table_number: 4, seat_number: 2, minsAgo: 31 },
+      { slot: '12', type: 'buy_in', amount: 1500, table_number: 3, seat_number: 7, minsAgo: 16 },
+    ];
+
+    const toInsert = [];
+    for (let idx = 0; idx < specs.length; idx += 1) {
+      const sp = specs[idx];
+      const idemKey = `jaqk-demo-cage:${todayChicago}:${sp.slot}`;
+      if (existingKeys.has(idemKey)) continue;
+      const member = cashMemberPool[idx % cashMemberPool.length];
+      const playerName = member
+        ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
+        : JAQK_SEED_MEMBERS[idx].first_name + ' ' + JAQK_SEED_MEMBERS[idx].last_name;
+      toInsert.push({
+        venue_id: JAQK_VENUE_ID,
+        player_name: playerName,
+        type: sp.type,
+        amount: sp.amount,
+        chip_count: sp.type === 'time_purchase' ? 0 : sp.amount,
+        payment_method: 'cash',
+        rebuy_fee: 0,
+        table_number: sp.table_number,
+        seat_number: sp.seat_number,
+        processed_by: cashierStaffId || null,
+        idempotency_key: idemKey,
+        notes: 'Club JAQK Live Floor Session',
+        created_at: new Date(nowMs - sp.minsAgo * 60 * 1000).toISOString(),
+      });
+    }
+
+    if (toInsert.length > 0) {
+      const { error: txErr } = await supabaseAdmin
+        .from('commander_cash_transactions')
+        .insert(toInsert);
+      if (txErr) {
+        for (const row of toInsert) {
+          await supabaseAdmin.from('commander_cash_transactions').insert(row);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[clubJaqkDemo24x7] daily cage transactions sync warning:', err?.message || err);
+  }
+}
+
 /**
  * Autonomous 24/7 floor heartbeat for Club JAQK (`venue_id = 1996`).
- * Idempotently maintains 6 active cash games, 14-20 active demo waitlist players,
- * clean human-named member/staff rosters, and a 3-state live tournament schedule.
+ * Idempotently maintains:
+ *   - Open business day (`room_open = true`, fresh today `last_open_day`)
+ *   - 6 active cash games with 46-50 real human players seated in
+ *     `commander_table_seats`, `commander_table_sessions`, `commander_seats`,
+ *     and `commander_player_sessions`
+ *   - Active `commander_dealer_rotations` across all open cash & tournament tables
+ *   - 14-20 active demo waitlist players on quarantined 555 phones
+ *   - 2 simultaneously `running` tournaments (NLH Deepstack on Tables 15-17 +
+ *     PLO Six-Max Bounty on Tables 18-19) with chip-conserving seated players in
+ *     `commander_tournament_entries`, plus 1 `registration` tournament (+55m) with
+ *     22 registered players and 1 `completed` tournament today with paid finishers
+ *   - Business-day `commander_cash_transactions` so Daily Cage Net is always live
  */
 export async function runClubJaqk24x7FloorHeartbeat(
   supabaseAdmin,
@@ -1113,11 +2266,16 @@ export async function runClubJaqk24x7FloorHeartbeat(
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
   const nowIso = nowDate.toISOString();
+  const todayChicago = formatChicagoDateKey(nowDate);
   const dealerBucket = Math.floor(nowMs / 1800000);
   const breathBucket = Math.floor(nowMs / 900000);
 
-  // ── 1. Load tables & active dealer roster ─────────────────────────────────
-  const [{ data: existingTables, error: tablesErr }, { data: dealerRows, error: dealersErr }] = await Promise.all([
+  // ── 1. Load tables, active staff roster & active human member directory ───
+  const [
+    { data: existingTables, error: tablesErr },
+    { data: staffRows, error: staffErr },
+    { data: memberRowsRaw, error: membersErr },
+  ] = await Promise.all([
     supabaseAdmin
       .from('commander_tables')
       .select('id, venue_id, table_number, table_name, max_seats, status, mode, current_game_id, tournament_id, game_type, stakes, occupied_seats, player_count')
@@ -1125,56 +2283,119 @@ export async function runClubJaqk24x7FloorHeartbeat(
       .order('table_number', { ascending: true }),
     supabaseAdmin
       .from('commander_staff')
-      .select('id, display_name, role, is_active')
+      .select('id, display_name, role, email, is_active')
       .eq('venue_id', JAQK_VENUE_ID)
-      .in('role', ['dealer', 'dualrate'])
       .eq('is_active', true)
       .order('id', { ascending: true }),
+    supabaseAdmin
+      .from('commander_members')
+      .select('id, venue_id, member_number, first_name, last_name, email, phone, membership_tier, membership_status, user_id')
+      .eq('venue_id', JAQK_VENUE_ID)
+      .eq('membership_status', 'active')
+      .order('member_number', { ascending: true })
+      .limit(250),
   ]);
 
   if (tablesErr) {
     console.warn('[clubJaqkDemo24x7] commander_tables read warning:', tablesErr.message || tablesErr);
   }
-  if (dealersErr) {
-    console.warn('[clubJaqkDemo24x7] dealer staff read warning:', dealersErr.message || dealersErr);
+  if (staffErr) {
+    console.warn('[clubJaqkDemo24x7] commander_staff read warning:', staffErr.message || staffErr);
+  }
+  if (membersErr) {
+    console.warn('[clubJaqkDemo24x7] commander_members read warning:', membersErr.message || membersErr);
   }
 
   let tables = Array.isArray(existingTables) ? [...existingTables] : [];
-  const dealers = Array.isArray(dealerRows) ? dealerRows : [];
+  const allStaff = Array.isArray(staffRows) ? staffRows : [];
+  const dealers = allStaff.filter((s) => ['dealer', 'dualrate'].includes(String(s.role || '').toLowerCase()));
+  const managerStaff =
+    allStaff.find((s) => isClubJaqkDemoEmail(s.email))
+    || allStaff.find((s) => String(s.role || '').toLowerCase() === 'manager')
+    || null;
+  const cashierStaff =
+    allStaff.find((s) => String(s.role || '').toLowerCase() === 'cashier')
+    || managerStaff
+    || null;
 
-  // Ensure standard floor tables exist if venue 1996 has fewer than 9 tables (e.g. fresh test DB)
-  if (tables.length < 9) {
-    const existingNums = new Set(tables.map((t) => Number(t.table_number)));
-    const targetNums = [1, 2, 3, 4, 8, 12, 15, 16, 17];
-    const missingTables = targetNums
-      .filter((num) => !existingNums.has(num))
-      .map((num) => ({
-        venue_id: JAQK_VENUE_ID,
-        table_number: num,
-        table_name: `Table ${num}`,
-        max_seats: 9,
-        status: 'available',
-        mode: 'cash',
-      }));
-    if (missingTables.length > 0) {
-      const { data: createdTables, error: createTablesErr } = await supabaseAdmin
-        .from('commander_tables')
-        .insert(missingTables)
-        .select('id, venue_id, table_number, table_name, max_seats, status, mode, current_game_id, tournament_id, game_type, stakes, occupied_seats, player_count');
-      if (createTablesErr) {
-        console.warn('[clubJaqkDemo24x7] table seed warning:', createTablesErr.message || createTablesErr);
-      } else if (Array.isArray(createdTables)) {
-        tables = [...tables, ...createdTables].sort((a, b) => Number(a.table_number) - Number(b.table_number));
-      }
+  const cleanMembers = (Array.isArray(memberRowsRaw) ? memberRowsRaw : []).filter(
+    (m) => !isSyntheticCommanderPersonName(m.first_name, m.last_name, m.email),
+  );
+  const memberRoster = cleanMembers.length >= 60
+    ? cleanMembers
+    : [
+        ...cleanMembers,
+        ...JAQK_SEED_MEMBERS.slice(cleanMembers.length).map((m, i) => ({
+          id: null,
+          venue_id: JAQK_VENUE_ID,
+          user_id: null,
+          ...m,
+          _fallbackIndex: i,
+        })),
+      ];
+
+  // Validate linked profile IDs once so fk_commander_*_player_id_profiles never rejects an orphaned user_id
+  const candidateUserIds = [...new Set(cleanMembers.map((m) => m.user_id).filter(Boolean))];
+  const validProfileIds = new Set();
+  if (candidateUserIds.length > 0) {
+    const { data: profRows } = await supabaseAdmin
+      .from('profiles')
+      .select('id')
+      .in('id', candidateUserIds.slice(0, 120));
+    for (const p of Array.isArray(profRows) ? profRows : []) {
+      if (p?.id) validProfileIds.add(String(p.id));
     }
   }
+
+  // Disjoint player pools so no person sits simultaneously in cash, tournaments, and waitlist
+  const cashMemberPool = memberRoster.slice(0, 54);
+  const primaryTourneyPool = memberRoster.slice(54, 90).length >= 36
+    ? memberRoster.slice(54, 90)
+    : [...memberRoster.slice(54), ...JAQK_SEED_MEMBERS.slice(54, 90)];
+  const secondaryTourneyPool = [
+    ...memberRoster.slice(90),
+    ...JAQK_SEED_MEMBERS.slice(68, 96),
+  ];
+  const regTourneyPool = JAQK_SEED_MEMBERS.slice(46, 76);
+
+  await ensureClubJaqkOpenBusinessDay(supabaseAdmin, {
+    nowDate,
+    nowMs,
+    nowIso,
+    managerStaffId: managerStaff?.id || null,
+  });
+
+  // Ensure standard floor tables exist (6 cash tables + 5 tournament tables = 11 minimum)
+  const requiredTableNums = [1, 2, 3, 4, 8, 12, 15, 16, 17, 18, 19];
+  const existingNums = new Set(tables.map((t) => Number(t.table_number)));
+  const missingTableNums = requiredTableNums.filter((num) => !existingNums.has(num));
+  if (missingTableNums.length > 0) {
+    const missingTables = missingTableNums.map((num) => ({
+      venue_id: JAQK_VENUE_ID,
+      table_number: num,
+      table_name: `Table ${num}`,
+      max_seats: 9,
+      status: 'available',
+      mode: 'cash',
+    }));
+    const { data: createdTables, error: createTablesErr } = await supabaseAdmin
+      .from('commander_tables')
+      .insert(missingTables)
+      .select('id, venue_id, table_number, table_name, max_seats, status, mode, current_game_id, tournament_id, game_type, stakes, occupied_seats, player_count');
+    if (createTablesErr) {
+      console.warn('[clubJaqkDemo24x7] table seed warning:', createTablesErr.message || createTablesErr);
+    } else if (Array.isArray(createdTables)) {
+      tables = [...tables, ...createdTables].sort((a, b) => Number(a.table_number) - Number(b.table_number));
+    }
+  }
+  const tablesById = new Map(tables.map((t) => [String(t.id), t]));
 
   const pickDealerId = (slotIdx) => {
     if (!dealers.length) return null;
     return dealers[(dealerBucket + slotIdx) % dealers.length]?.id || null;
   };
 
-  // ── A. Cash Games & Tables (6 Active Cash Tables 24/7) ────────────────────
+  // ── A. Cash Games & Tables (6 Deduplicated Active Cash Tables 24/7) ───────
   const { data: runningGamesRaw, error: gamesReadErr } = await supabaseAdmin
     .from('commander_games')
     .select('id, venue_id, table_id, game_type, stakes, min_buyin, max_buyin, max_players, current_players, dealer_staff_id, status, started_at')
@@ -1186,156 +2407,119 @@ export async function runClubJaqk24x7FloorHeartbeat(
     console.warn('[clubJaqkDemo24x7] commander_games read warning:', gamesReadErr.message || gamesReadErr);
   }
 
-  let runningGames = Array.isArray(runningGamesRaw) ? [...runningGamesRaw] : [];
+  const rawRunningGames = Array.isArray(runningGamesRaw) ? [...runningGamesRaw] : [];
   const cashTableSlots = selectCashTables(tables, 6);
   const cashTableIds = new Set(cashTableSlots.map((s) => s.table.id));
 
-  if (forceReset || runningGames.length < 5) {
-    const ensuredGames = [];
-    const retainedGameIds = new Set();
-    for (let idx = 0; idx < cashTableSlots.length; idx += 1) {
-      const { table, spec } = cashTableSlots[idx];
-      const dealerStaffId = pickDealerId(idx);
-      const existingOnTable = runningGames.find(
-        (g) => String(g.table_id) === String(table.id) && !retainedGameIds.has(g.id),
-      );
+  // Always maintain 1 canonical running game per cash table and close duplicate/orphan running games
+  const ensuredGames = [];
+  const retainedGameIds = new Set();
+  for (let idx = 0; idx < cashTableSlots.length; idx += 1) {
+    const { table, spec } = cashTableSlots[idx];
+    const dealerStaffId = pickDealerId(idx);
+    const existingOnTable = rawRunningGames.find(
+      (g) => String(g.table_id) === String(table.id) && !retainedGameIds.has(g.id),
+    );
+    const targetPlayers = forceReset
+      ? spec.current_players
+      : computeBreathingPlayerCount(existingOnTable?.current_players || spec.current_players, spec.max_players, breathBucket, idx);
 
-      let activeGame = existingOnTable || null;
-      if (existingOnTable) {
-        retainedGameIds.add(existingOnTable.id);
-        const { data: updGame, error: updGameErr } = await supabaseAdmin
-          .from('commander_games')
-          .update({
-            game_type: spec.game_type,
-            stakes: spec.stakes,
-            min_buyin: spec.min_buyin,
-            max_buyin: spec.max_buyin,
-            max_players: spec.max_players,
-            current_players: spec.current_players,
-            dealer_staff_id: dealerStaffId,
-            status: 'running',
-          })
-          .eq('id', existingOnTable.id)
-          .eq('venue_id', JAQK_VENUE_ID)
-          .select()
-          .maybeSingle();
-        if (updGameErr) {
-          console.warn('[clubJaqkDemo24x7] cash game update warning:', updGameErr.message || updGameErr);
-        } else if (updGame) {
-          activeGame = updGame;
-        }
-      } else {
-        const { data: insGame, error: insGameErr } = await supabaseAdmin
-          .from('commander_games')
-          .insert({
-            venue_id: JAQK_VENUE_ID,
-            table_id: table.id,
-            game_type: spec.game_type,
-            stakes: spec.stakes,
-            min_buyin: spec.min_buyin,
-            max_buyin: spec.max_buyin,
-            max_players: spec.max_players,
-            current_players: spec.current_players,
-            dealer_staff_id: dealerStaffId,
-            status: 'running',
-            started_at: new Date(nowMs - (45 + idx * 20) * 60 * 1000).toISOString(),
-          })
-          .select()
-          .maybeSingle();
-        if (insGameErr) {
-          console.warn('[clubJaqkDemo24x7] cash game insert warning:', insGameErr.message || insGameErr);
-        } else if (insGame) {
-          activeGame = insGame;
-          retainedGameIds.add(insGame.id);
-        }
-      }
-
-      if (activeGame) {
-        ensuredGames.push(activeGame);
-        const { error: tblSyncErr } = await supabaseAdmin
-          .from('commander_tables')
-          .update({
-            status: 'in_use',
-            mode: 'cash',
-            current_game_id: activeGame.id,
-            tournament_id: null,
-            game_type: spec.game_type.toUpperCase(),
-            stakes: spec.stakes,
-            occupied_seats: spec.current_players,
-            player_count: spec.current_players,
-          })
-          .eq('id', table.id)
-          .eq('venue_id', JAQK_VENUE_ID);
-        if (tblSyncErr) {
-          console.warn('[clubJaqkDemo24x7] cash table sync warning:', tblSyncErr.message || tblSyncErr);
-        }
-      }
-    }
-
-    // Close only rogue/duplicate running games outside the 6 canonical in-place cash games
-    if (forceReset) {
-      for (const oldGame of runningGames) {
-        if (retainedGameIds.has(oldGame.id)) continue;
-        const { error: closeErr } = await supabaseAdmin
-          .from('commander_games')
-          .update({ status: 'closed', closed_at: nowIso })
-          .eq('id', oldGame.id)
-          .eq('venue_id', JAQK_VENUE_ID);
-        if (closeErr) {
-          console.warn('[clubJaqkDemo24x7] forceReset close extra game warning:', closeErr.message || closeErr);
-        }
-      }
-    }
-    runningGames = ensuredGames;
-  } else {
-    // >= 5 games already running: rotate dealers every 30m and breathe player counts (7..9) every 15m
-    const refreshedGames = [];
-    for (let idx = 0; idx < runningGames.length; idx += 1) {
-      const game = runningGames[idx];
-      if (game.table_id) cashTableIds.add(game.table_id);
-      const nextDealerId = pickDealerId(idx);
-      const nextPlayers = computeBreathingPlayerCount(game.current_players, game.max_players, breathBucket, idx);
-
-      const { data: breathedGame, error: breathErr } = await supabaseAdmin
+    let activeGame = existingOnTable || null;
+    if (existingOnTable) {
+      retainedGameIds.add(existingOnTable.id);
+      const { data: updGame, error: updGameErr } = await supabaseAdmin
         .from('commander_games')
         .update({
-          dealer_staff_id: nextDealerId,
-          current_players: nextPlayers,
+          game_type: spec.game_type,
+          stakes: spec.stakes,
+          min_buyin: spec.min_buyin,
+          max_buyin: spec.max_buyin,
+          max_players: spec.max_players,
+          current_players: targetPlayers,
+          dealer_staff_id: dealerStaffId,
+          status: 'running',
         })
-        .eq('id', game.id)
+        .eq('id', existingOnTable.id)
         .eq('venue_id', JAQK_VENUE_ID)
         .select()
         .maybeSingle();
-
-      if (breathErr) {
-        console.warn('[clubJaqkDemo24x7] cash game breathe warning:', breathErr.message || breathErr);
-        refreshedGames.push(game);
-      } else {
-        refreshedGames.push(breathedGame || { ...game, dealer_staff_id: nextDealerId, current_players: nextPlayers });
+      if (updGameErr) {
+        console.warn('[clubJaqkDemo24x7] cash game update warning:', updGameErr.message || updGameErr);
+      } else if (updGame) {
+        activeGame = updGame;
       }
-
-      if (game.table_id) {
-        const { error: tblBreathErr } = await supabaseAdmin
-          .from('commander_tables')
-          .update({
-            status: 'in_use',
-            mode: 'cash',
-            current_game_id: game.id,
-            tournament_id: null,
-            game_type: String(game.game_type || 'nlh').toUpperCase(),
-            stakes: game.stakes || '1/3',
-            occupied_seats: nextPlayers,
-            player_count: nextPlayers,
-          })
-          .eq('id', game.table_id)
-          .eq('venue_id', JAQK_VENUE_ID);
-        if (tblBreathErr) {
-          console.warn('[clubJaqkDemo24x7] cash table breathe warning:', tblBreathErr.message || tblBreathErr);
-        }
+    } else {
+      const { data: insGame, error: insGameErr } = await supabaseAdmin
+        .from('commander_games')
+        .insert({
+          venue_id: JAQK_VENUE_ID,
+          table_id: table.id,
+          game_type: spec.game_type,
+          stakes: spec.stakes,
+          min_buyin: spec.min_buyin,
+          max_buyin: spec.max_buyin,
+          max_players: spec.max_players,
+          current_players: targetPlayers,
+          dealer_staff_id: dealerStaffId,
+          status: 'running',
+          started_at: new Date(nowMs - (45 + idx * 20) * 60 * 1000).toISOString(),
+        })
+        .select()
+        .maybeSingle();
+      if (insGameErr) {
+        console.warn('[clubJaqkDemo24x7] cash game insert warning:', insGameErr.message || insGameErr);
+      } else if (insGame) {
+        activeGame = insGame;
+        retainedGameIds.add(insGame.id);
       }
     }
-    runningGames = refreshedGames;
+
+    if (activeGame) {
+      ensuredGames.push(activeGame);
+      const { error: tblSyncErr } = await supabaseAdmin
+        .from('commander_tables')
+        .update({
+          status: 'in_use',
+          mode: 'cash',
+          current_game_id: activeGame.id,
+          tournament_id: null,
+          game_type: spec.game_type.toUpperCase(),
+          stakes: spec.stakes,
+          occupied_seats: targetPlayers,
+          player_count: targetPlayers,
+        })
+        .eq('id', table.id)
+        .eq('venue_id', JAQK_VENUE_ID);
+      if (tblSyncErr) {
+        console.warn('[clubJaqkDemo24x7] cash table sync warning:', tblSyncErr.message || tblSyncErr);
+      }
+    }
   }
+
+  for (const oldGame of rawRunningGames) {
+    if (retainedGameIds.has(oldGame.id)) continue;
+    const { error: closeErr } = await supabaseAdmin
+      .from('commander_games')
+      .update({ status: 'closed', closed_at: nowIso })
+      .eq('id', oldGame.id)
+      .eq('venue_id', JAQK_VENUE_ID);
+    if (closeErr) {
+      console.warn('[clubJaqkDemo24x7] close duplicate running game warning:', closeErr.message || closeErr);
+    }
+  }
+  const runningGames = ensuredGames;
+
+  // Seat real members into commander_table_seats, commander_table_sessions, commander_seats & commander_player_sessions
+  const seatedCashPlayersCount = await syncCashSeatsAndLiveSessions(supabaseAdmin, {
+    runningGames,
+    tablesById,
+    cashMemberPool,
+    validProfileIds,
+    nowMs,
+    nowIso,
+    breathBucket,
+    forceReset,
+  });
 
   // ── B. Active Waitlist (14-20 Active Waitlist Players 24/7) ───────────────
   const { data: waitlistRaw, error: waitlistReadErr } = await supabaseAdmin
@@ -1475,7 +2659,6 @@ export async function runClubJaqk24x7FloorHeartbeat(
     activeWaitlist = kept;
 
     if (activeWaitlist.length < 12) {
-      // Build per-game position counters starting after any existing rows
       const posByKey = new Map();
       const existingNames = new Set(activeWaitlist.map((r) => String(r.player_name || '').toLowerCase()));
       for (const row of activeWaitlist) {
@@ -1522,10 +2705,10 @@ export async function runClubJaqk24x7FloorHeartbeat(
     }
   }
 
-  // ── C. 24/7 Autonomous Tournaments (1 running + 1 registration + 1 completed today) ─
+  // ── C. 24/7 Autonomous Tournaments (2 running + 1 registration + 1 completed today) ─
   const { data: tourneyRowsRaw, error: tourneyReadErr } = await supabaseAdmin
     .from('commander_tournaments')
-    .select('id, venue_id, name, tournament_type, variant, status, buyin_amount, buyin_fee, bounty_amount, starting_chips, scheduled_start, actual_start, ended_at, current_level, level_time_remaining, current_entries, players_remaining, guaranteed_pool, actual_prizepool, paying_places, late_registration_levels, late_reg_open, tables_remaining, total_chips_in_play, average_stack, final_payouts, updated_at')
+    .select('id, venue_id, name, tournament_type, variant, status, buyin_amount, buyin_fee, bounty_amount, starting_chips, scheduled_start, actual_start, ended_at, current_level, level_time_remaining, current_entries, players_remaining, guaranteed_pool, actual_prizepool, paying_places, late_registration_levels, late_reg_open, tables_remaining, total_chips_in_play, average_stack, final_payouts, settings, updated_at')
     .eq('venue_id', JAQK_VENUE_ID)
     .in('status', ['running', 'registration', 'scheduled', 'completed'])
     .order('scheduled_start', { ascending: false })
@@ -1538,7 +2721,6 @@ export async function runClubJaqk24x7FloorHeartbeat(
   const allTourneys = Array.isArray(tourneyRowsRaw) ? [...tourneyRowsRaw] : [];
   const staleRegCutoffMs = nowMs - 3 * 60 * 60 * 1000;
 
-  // Cleanup stale registration/scheduled rows older than 3 hours so they never clutter Tournament Manager
   const freshRegistrationRows = [];
   let reusableRegRow = null;
   for (const t of allTourneys) {
@@ -1568,33 +2750,18 @@ export async function runClubJaqk24x7FloorHeartbeat(
     .filter((t) => t.status === 'running')
     .sort((a, b) => Date.parse(b.actual_start || b.scheduled_start || 0) - Date.parse(a.actual_start || a.scheduled_start || 0));
 
-  let activeRunning = runningCandidates[0] || null;
+  const isSecondaryPloRow = (t) =>
+    String(t?.variant || '').toLowerCase() === 'plo'
+    || /plo/i.test(String(t?.name || ''));
+
+  let activeRunning = runningCandidates.find((t) => !isSecondaryPloRow(t)) || null;
+  let secondaryRunning = runningCandidates.find((t) => isSecondaryPloRow(t) && t.id !== activeRunning?.id) || null;
+
   let completedToday = allTourneys.find((t) => {
     if (t.status !== 'completed') return false;
     const endedMs = Date.parse(t.ended_at || t.updated_at || t.scheduled_start);
     return Number.isFinite(endedMs) && endedMs >= nowMs - 18 * 60 * 60 * 1000;
   }) || null;
-
-  // Complete any duplicate running tournaments beyond the newest one
-  for (const extraRunning of runningCandidates.slice(1)) {
-    const { error: extraCompleteErr } = await supabaseAdmin
-      .from('commander_tournaments')
-      .update({
-        status: 'completed',
-        ended_at: nowIso,
-        players_remaining: 1,
-        tables_remaining: 0,
-        late_reg_open: false,
-        level_time_remaining: 0,
-        final_payouts: [...JAQK_SAMPLE_FINAL_PAYOUTS],
-        updated_at: nowIso,
-      })
-      .eq('id', extraRunning.id)
-      .eq('venue_id', JAQK_VENUE_ID);
-    if (extraCompleteErr) {
-      console.warn('[clubJaqkDemo24x7] extra running tournament close warning:', extraCompleteErr.message || extraCompleteErr);
-    }
-  }
 
   const freeTournamentTables = async (tournamentId) => {
     if (!tournamentId) return;
@@ -1614,10 +2781,42 @@ export async function runClubJaqk24x7FloorHeartbeat(
     }
   };
 
-  const assignTournamentTables = async (tournamentId) => {
-    if (!tournamentId) return;
-    const tourneyTables = selectTournamentTables(tables, cashTableIds, 3);
-    for (const tbl of tourneyTables) {
+  // Complete any duplicate running tournaments outside the canonical Primary NLH & Secondary PLO pair
+  for (const extraRunning of runningCandidates) {
+    if (extraRunning.id === activeRunning?.id || extraRunning.id === secondaryRunning?.id) continue;
+    await finalizeTournamentEntriesForCompletedEvent(supabaseAdmin, {
+      tournament: extraRunning,
+      memberPool: primaryTourneyPool,
+      cashierStaffId: cashierStaff?.id || null,
+      nowIso,
+    });
+    const { error: extraCompleteErr } = await supabaseAdmin
+      .from('commander_tournaments')
+      .update({
+        status: 'completed',
+        ended_at: nowIso,
+        players_remaining: 1,
+        tables_remaining: 0,
+        late_reg_open: false,
+        level_time_remaining: 0,
+        final_payouts: [...JAQK_SAMPLE_FINAL_PAYOUTS],
+        updated_at: nowIso,
+      })
+      .eq('id', extraRunning.id)
+      .eq('venue_id', JAQK_VENUE_ID);
+    if (extraCompleteErr) {
+      console.warn('[clubJaqkDemo24x7] extra running tournament close warning:', extraCompleteErr.message || extraCompleteErr);
+    }
+    await freeTournamentTables(extraRunning.id);
+  }
+
+  const primaryTourneyTables = selectTournamentTables(tables, cashTableIds, 3, JAQK_TOURNAMENT_PRIMARY_TABLES);
+  const usedAfterPrimary = new Set([...cashTableIds, ...primaryTourneyTables.map((t) => t.id)]);
+  const secondaryTourneyTables = selectTournamentTables(tables, usedAfterPrimary, 2, JAQK_TOURNAMENT_SECONDARY_TABLES);
+
+  const assignSpecificTournamentTables = async (tournamentId, targetTables, seatsPerTable = 8) => {
+    if (!tournamentId || !Array.isArray(targetTables)) return;
+    for (const tbl of targetTables) {
       const { error: assignErr } = await supabaseAdmin
         .from('commander_tables')
         .update({
@@ -1625,8 +2824,8 @@ export async function runClubJaqk24x7FloorHeartbeat(
           mode: 'tournament',
           tournament_id: tournamentId,
           current_game_id: null,
-          occupied_seats: 8,
-          player_count: 8,
+          occupied_seats: seatsPerTable,
+          player_count: seatsPerTable,
         })
         .eq('id', tbl.id)
         .eq('venue_id', JAQK_VENUE_ID);
@@ -1636,12 +2835,32 @@ export async function runClubJaqk24x7FloorHeartbeat(
     }
   };
 
-  const liveState = activeRunning ? computeLiveTournamentClockState(activeRunning, nowMs) : null;
+  const buildClockSettings = (existingSettings, computedLevel, levelStartedAt) => ({
+    ...(existingSettings && typeof existingSettings === 'object' && !Array.isArray(existingSettings)
+      ? existingSettings
+      : {}),
+    clock_state: {
+      isRunning: true,
+      currentLevel: Math.max(0, (Number(computedLevel) || 1) - 1),
+      levelStartedAt,
+      pausedAt: null,
+      pausedDuration: 0,
+    },
+  });
+
+  // ── C1. Primary Running Tournament: Club JAQK 24/7 Live Deepstack Championship (Tables 15, 16, 17) ─
+  const liveState = activeRunning
+    ? computeLiveTournamentClockState({ ...activeRunning, current_entries: 36, starting_chips: 25000 }, nowMs, {
+        maxPhysicalTables: Math.max(1, primaryTourneyTables.length),
+        minActivePerTable: 5,
+        maxSeatsPerTable: 9,
+      })
+    : null;
   const needsRolloverSpawn = Boolean(!activeRunning || (!forceReset && liveState && liveState.computedLevel > 15));
 
   if (forceReset && activeRunning) {
-    // Re-hydrate active running tournament IN-PLACE to Level 3 so concurrent visitors keep a stable tournament ID
     const freshStartIso = new Date(nowMs - 36 * 60 * 1000).toISOString();
+    const freshLevelStartIso = new Date(nowMs - 6 * 60 * 1000).toISOString();
     const { data: rehydratedRunning, error: rehydrateRunErr } = await supabaseAdmin
       .from('commander_tournaments')
       .update({
@@ -1656,18 +2875,19 @@ export async function runClubJaqk24x7FloorHeartbeat(
         scheduled_start: freshStartIso,
         current_level: 3,
         level_time_remaining: 540,
-        current_entries: 54,
-        players_remaining: 41,
+        current_entries: 36,
+        players_remaining: 24,
         guaranteed_pool: 10000,
-        actual_prizepool: 10800,
+        actual_prizepool: 10000,
         paying_places: 7,
         late_registration_levels: 6,
         late_reg_open: true,
-        tables_remaining: 5,
-        total_chips_in_play: 1350000,
-        average_stack: 32926,
+        tables_remaining: Math.max(1, primaryTourneyTables.length),
+        total_chips_in_play: 900000,
+        average_stack: 37500,
         blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
         payout_structure: [...JAQK_PAYOUT_STRUCTURE],
+        settings: buildClockSettings(activeRunning.settings, 3, freshLevelStartIso),
         broadcast_to_smarter: false,
         updated_at: nowIso,
       })
@@ -1681,9 +2901,15 @@ export async function runClubJaqk24x7FloorHeartbeat(
     } else if (rehydratedRunning) {
       activeRunning = rehydratedRunning;
     }
-    await assignTournamentTables(activeRunning.id);
+    await assignSpecificTournamentTables(activeRunning.id, primaryTourneyTables, 8);
   } else if (needsRolloverSpawn) {
     if (activeRunning) {
+      await finalizeTournamentEntriesForCompletedEvent(supabaseAdmin, {
+        tournament: activeRunning,
+        memberPool: primaryTourneyPool,
+        cashierStaffId: cashierStaff?.id || null,
+        nowIso,
+      });
       const { data: rolledCompleted, error: rollErr } = await supabaseAdmin
         .from('commander_tournaments')
         .update({
@@ -1709,6 +2935,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
     }
 
     const freshStartIso = new Date(nowMs - 36 * 60 * 1000).toISOString();
+    const freshLevelStartIso = new Date(nowMs - 6 * 60 * 1000).toISOString();
     const { data: createdRunning, error: createRunErr } = await supabaseAdmin
       .from('commander_tournaments')
       .insert({
@@ -1724,18 +2951,19 @@ export async function runClubJaqk24x7FloorHeartbeat(
         scheduled_start: freshStartIso,
         current_level: 3,
         level_time_remaining: 540,
-        current_entries: 54,
-        players_remaining: 41,
+        current_entries: 36,
+        players_remaining: 24,
         guaranteed_pool: 10000,
-        actual_prizepool: 10800,
+        actual_prizepool: 10000,
         paying_places: 7,
         late_registration_levels: 6,
         late_reg_open: true,
-        tables_remaining: 5,
-        total_chips_in_play: 1350000,
-        average_stack: 32926,
+        tables_remaining: Math.max(1, primaryTourneyTables.length),
+        total_chips_in_play: 900000,
+        average_stack: 37500,
         blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
         payout_structure: [...JAQK_PAYOUT_STRUCTURE],
+        settings: buildClockSettings(null, 3, freshLevelStartIso),
         broadcast_to_smarter: false,
         updated_at: nowIso,
       })
@@ -1746,7 +2974,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
       console.warn('[clubJaqkDemo24x7] create running tournament warning:', createRunErr.message || createRunErr);
     } else if (createdRunning) {
       activeRunning = createdRunning;
-      await assignTournamentTables(createdRunning.id);
+      await assignSpecificTournamentTables(activeRunning.id, primaryTourneyTables, 8);
     }
   } else if (activeRunning && liveState) {
     const { data: tickedRunning, error: tickErr } = await supabaseAdmin
@@ -1755,10 +2983,12 @@ export async function runClubJaqk24x7FloorHeartbeat(
         current_level: liveState.computedLevel,
         level_time_remaining: liveState.levelTimeRemaining,
         late_reg_open: liveState.lateRegOpen,
+        current_entries: 36,
         players_remaining: liveState.playersRemaining,
         average_stack: liveState.averageStack,
         tables_remaining: liveState.tablesRemaining,
         total_chips_in_play: liveState.totalChips,
+        settings: buildClockSettings(activeRunning.settings, liveState.computedLevel, liveState.levelStartedAt),
         updated_at: nowIso,
       })
       .eq('id', activeRunning.id)
@@ -1780,7 +3010,187 @@ export async function runClubJaqk24x7FloorHeartbeat(
     } else if (tickedRunning) {
       activeRunning = tickedRunning;
     }
-    await assignTournamentTables(activeRunning.id);
+    await assignSpecificTournamentTables(
+      activeRunning.id,
+      primaryTourneyTables,
+      Math.max(5, Math.round(liveState.playersRemaining / Math.max(1, primaryTourneyTables.length))),
+    );
+  }
+
+  let primarySeatedCount = 0;
+  if (activeRunning?.id && primaryTourneyTables.length > 0) {
+    primarySeatedCount = await syncRunningTournamentEntries(supabaseAdmin, {
+      tournament: activeRunning,
+      assignedTables: primaryTourneyTables,
+      totalEntries: 36,
+      activePlayers: Number(activeRunning.players_remaining) || 24,
+      memberPool: primaryTourneyPool,
+      cashierStaffId: cashierStaff?.id || null,
+      nowMs,
+      nowIso,
+      seedOffset: 0,
+      forceReset,
+    });
+  }
+
+  // ── C2. Secondary Running Tournament: Club JAQK 24/7 PLO Six-Max Bounty (Tables 18, 19) ─
+  let secondarySeatedCount = 0;
+  if (secondaryTourneyTables.length > 0) {
+    const secLiveState = secondaryRunning
+      ? computeLiveTournamentClockState({ ...secondaryRunning, current_entries: 24, starting_chips: 20000 }, nowMs, {
+          maxPhysicalTables: secondaryTourneyTables.length,
+          minActivePerTable: 5,
+          maxSeatsPerTable: 8,
+        })
+      : null;
+    const needsSecondarySpawn = Boolean(!secondaryRunning || (!forceReset && secLiveState && secLiveState.computedLevel > 15));
+
+    if (forceReset && secondaryRunning) {
+      const secStartIso = new Date(nowMs - 68 * 60 * 1000).toISOString();
+      const secLevelStartIso = new Date(nowMs - 8 * 60 * 1000).toISOString();
+      const { data: rehydratedSec, error: rehydrateSecErr } = await supabaseAdmin
+        .from('commander_tournaments')
+        .update({
+          name: JAQK_SECONDARY_TOURNAMENT_NAME,
+          tournament_type: 'bounty',
+          variant: 'plo',
+          status: 'running',
+          buyin_amount: 130,
+          buyin_fee: 20,
+          bounty_amount: 50,
+          starting_chips: 20000,
+          actual_start: secStartIso,
+          scheduled_start: secStartIso,
+          current_level: 5,
+          level_time_remaining: 420,
+          current_entries: 24,
+          players_remaining: 14,
+          guaranteed_pool: 4000,
+          actual_prizepool: 4000,
+          paying_places: 5,
+          late_registration_levels: 6,
+          late_reg_open: true,
+          tables_remaining: secondaryTourneyTables.length,
+          total_chips_in_play: 480000,
+          average_stack: 34285,
+          blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+          payout_structure: [...JAQK_PAYOUT_STRUCTURE],
+          settings: buildClockSettings(secondaryRunning.settings, 5, secLevelStartIso),
+          broadcast_to_smarter: false,
+          updated_at: nowIso,
+        })
+        .eq('id', secondaryRunning.id)
+        .eq('venue_id', JAQK_VENUE_ID)
+        .select()
+        .maybeSingle();
+      if (!rehydrateSecErr && rehydratedSec) secondaryRunning = rehydratedSec;
+      await assignSpecificTournamentTables(secondaryRunning.id, secondaryTourneyTables, 7);
+    } else if (needsSecondarySpawn) {
+      if (secondaryRunning) {
+        await finalizeTournamentEntriesForCompletedEvent(supabaseAdmin, {
+          tournament: secondaryRunning,
+          memberPool: secondaryTourneyPool,
+          cashierStaffId: cashierStaff?.id || null,
+          nowIso,
+        });
+        await supabaseAdmin
+          .from('commander_tournaments')
+          .update({
+            status: 'completed',
+            ended_at: nowIso,
+            players_remaining: 1,
+            tables_remaining: 0,
+            late_reg_open: false,
+            level_time_remaining: 0,
+            final_payouts: [...JAQK_SAMPLE_FINAL_PAYOUTS],
+            updated_at: nowIso,
+          })
+          .eq('id', secondaryRunning.id)
+          .eq('venue_id', JAQK_VENUE_ID);
+        await freeTournamentTables(secondaryRunning.id);
+      }
+
+      const secStartIso = new Date(nowMs - 68 * 60 * 1000).toISOString();
+      const secLevelStartIso = new Date(nowMs - 8 * 60 * 1000).toISOString();
+      const { data: createdSec, error: createSecErr } = await supabaseAdmin
+        .from('commander_tournaments')
+        .insert({
+          venue_id: JAQK_VENUE_ID,
+          name: JAQK_SECONDARY_TOURNAMENT_NAME,
+          tournament_type: 'bounty',
+          variant: 'plo',
+          status: 'running',
+          buyin_amount: 130,
+          buyin_fee: 20,
+          bounty_amount: 50,
+          starting_chips: 20000,
+          actual_start: secStartIso,
+          scheduled_start: secStartIso,
+          current_level: 5,
+          level_time_remaining: 420,
+          current_entries: 24,
+          players_remaining: 14,
+          guaranteed_pool: 4000,
+          actual_prizepool: 4000,
+          paying_places: 5,
+          late_registration_levels: 6,
+          late_reg_open: true,
+          tables_remaining: secondaryTourneyTables.length,
+          total_chips_in_play: 480000,
+          average_stack: 34285,
+          blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+          payout_structure: [...JAQK_PAYOUT_STRUCTURE],
+          settings: buildClockSettings(null, 5, secLevelStartIso),
+          broadcast_to_smarter: false,
+          updated_at: nowIso,
+        })
+        .select()
+        .maybeSingle();
+      if (!createSecErr && createdSec) {
+        secondaryRunning = createdSec;
+        await assignSpecificTournamentTables(secondaryRunning.id, secondaryTourneyTables, 7);
+      }
+    } else if (secondaryRunning && secLiveState) {
+      const { data: tickedSec, error: tickSecErr } = await supabaseAdmin
+        .from('commander_tournaments')
+        .update({
+          current_level: secLiveState.computedLevel,
+          level_time_remaining: secLiveState.levelTimeRemaining,
+          late_reg_open: secLiveState.lateRegOpen,
+          current_entries: 24,
+          players_remaining: secLiveState.playersRemaining,
+          average_stack: secLiveState.averageStack,
+          tables_remaining: secLiveState.tablesRemaining,
+          total_chips_in_play: secLiveState.totalChips,
+          settings: buildClockSettings(secondaryRunning.settings, secLiveState.computedLevel, secLiveState.levelStartedAt),
+          updated_at: nowIso,
+        })
+        .eq('id', secondaryRunning.id)
+        .eq('venue_id', JAQK_VENUE_ID)
+        .select()
+        .maybeSingle();
+      if (!tickSecErr && tickedSec) secondaryRunning = tickedSec;
+      await assignSpecificTournamentTables(
+        secondaryRunning.id,
+        secondaryTourneyTables,
+        Math.max(5, Math.round(secLiveState.playersRemaining / secondaryTourneyTables.length)),
+      );
+    }
+
+    if (secondaryRunning?.id) {
+      secondarySeatedCount = await syncRunningTournamentEntries(supabaseAdmin, {
+        tournament: secondaryRunning,
+        assignedTables: secondaryTourneyTables,
+        totalEntries: 24,
+        activePlayers: Number(secondaryRunning.players_remaining) || 14,
+        memberPool: secondaryTourneyPool,
+        cashierStaffId: cashierStaff?.id || null,
+        nowMs,
+        nowIso,
+        seedOffset: 7,
+        forceReset,
+      });
+    }
   }
 
   // Ensure 1 open `registration` tournament starting between now + 20m and now + 120m
@@ -1827,7 +3237,6 @@ export async function runClubJaqk24x7FloorHeartbeat(
   }
 
   if (!activeRegistering) {
-    // Cancel any past-window registration row (< now + 20m) before seeding the fresh +55m registration event
     for (const nearRow of freshRegistrationRows) {
       const schedMs = Date.parse(nearRow.scheduled_start);
       if (!Number.isFinite(schedMs) || schedMs < nowMs + 20 * 60 * 1000) {
@@ -1879,7 +3288,18 @@ export async function runClubJaqk24x7FloorHeartbeat(
     }
   }
 
-  // Ensure 1 `completed` tournament within the last 18 hours with `final_payouts` populated
+  if (activeRegistering?.id) {
+    await syncRegisteringTournamentEntries(supabaseAdmin, {
+      tournament: activeRegistering,
+      targetEntries: 22,
+      memberPool: regTourneyPool,
+      cashierStaffId: cashierStaff?.id || null,
+      nowMs,
+      forceReset,
+    });
+  }
+
+  // Ensure 1 `completed` tournament within the last 18 hours with `final_payouts` + finalized entries populated
   if (!completedToday) {
     const compStartIso = new Date(nowMs - 7 * 60 * 60 * 1000).toISOString();
     const compEndIso = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
@@ -1899,7 +3319,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
         ended_at: compEndIso,
         current_level: 15,
         level_time_remaining: 0,
-        current_entries: 48,
+        current_entries: 24,
         players_remaining: 1,
         tables_remaining: 0,
         guaranteed_pool: 5000,
@@ -1907,8 +3327,8 @@ export async function runClubJaqk24x7FloorHeartbeat(
         paying_places: 5,
         late_registration_levels: 6,
         late_reg_open: false,
-        total_chips_in_play: 960000,
-        average_stack: 960000,
+        total_chips_in_play: 480000,
+        average_stack: 480000,
         blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
         payout_structure: [...JAQK_PAYOUT_STRUCTURE],
         final_payouts: [...JAQK_SAMPLE_FINAL_PAYOUTS],
@@ -1925,12 +3345,55 @@ export async function runClubJaqk24x7FloorHeartbeat(
     }
   }
 
+  if (completedToday?.id) {
+    await finalizeTournamentEntriesForCompletedEvent(supabaseAdmin, {
+      tournament: completedToday,
+      memberPool: regTourneyPool,
+      cashierStaffId: cashierStaff?.id || null,
+      nowIso,
+    });
+  }
+
+  // ── D. Active Dealer Rotations & Daily Cage Activity ──────────────────────
+  const activeDealerTableSlots = [
+    ...runningGames
+      .map((g) => ({
+        table: g.table_id ? tablesById.get(String(g.table_id)) : null,
+        gameId: g.id,
+      }))
+      .filter((s) => Boolean(s.table)),
+    ...(activeRunning?.id ? primaryTourneyTables.map((table) => ({ table, gameId: null })) : []),
+    ...(secondaryRunning?.id ? secondaryTourneyTables.map((table) => ({ table, gameId: null })) : []),
+  ];
+  await syncActiveDealerRotations(supabaseAdmin, {
+    activeTables: activeDealerTableSlots,
+    dealers,
+    dealerBucket,
+    todayChicago,
+    nowMs,
+    nowIso,
+  });
+
+  await ensureDailyCageTransactions(supabaseAdmin, {
+    todayChicago,
+    cashMemberPool,
+    cashierStaffId: cashierStaff?.id || null,
+    nowMs,
+  });
+
+  const seatedTournamentPlayersCount = primarySeatedCount + secondarySeatedCount;
+  const runningTournamentsCount = (activeRunning ? 1 : 0) + (secondaryRunning ? 1 : 0);
+
   return {
     ok: true,
     venueId: JAQK_VENUE_ID,
     venueName: 'Club JAQK',
     heartbeatAt: nowIso,
     runningCashGamesCount: runningGames.length,
+    seatedCashPlayersCount,
+    runningTournamentsCount,
+    seatedTournamentPlayersCount,
+    playersInRoomCount: seatedCashPlayersCount + seatedTournamentPlayersCount,
     activeWaitlistCount: activeWaitlist.length,
     liveTournament: activeRunning
       ? {
@@ -1938,9 +3401,20 @@ export async function runClubJaqk24x7FloorHeartbeat(
           name: activeRunning.name,
           currentLevel: Number(activeRunning.current_level) || 3,
           levelTimeRemaining: Number(activeRunning.level_time_remaining) || 540,
-          entries: Number(activeRunning.current_entries) || 54,
-          playersRemaining: Number(activeRunning.players_remaining) || 41,
-          prizePool: Number(activeRunning.actual_prizepool || activeRunning.guaranteed_pool) || 10800,
+          entries: Number(activeRunning.current_entries) || 36,
+          playersRemaining: primarySeatedCount || Number(activeRunning.players_remaining) || 24,
+          prizePool: Number(activeRunning.actual_prizepool || activeRunning.guaranteed_pool) || 10000,
+        }
+      : null,
+    secondaryLiveTournament: secondaryRunning
+      ? {
+          id: secondaryRunning.id,
+          name: secondaryRunning.name,
+          currentLevel: Number(secondaryRunning.current_level) || 5,
+          levelTimeRemaining: Number(secondaryRunning.level_time_remaining) || 420,
+          entries: Number(secondaryRunning.current_entries) || 24,
+          playersRemaining: secondarySeatedCount || Number(secondaryRunning.players_remaining) || 14,
+          prizePool: Number(secondaryRunning.actual_prizepool || secondaryRunning.guaranteed_pool) || 4000,
         }
       : null,
     registeringTournament: activeRegistering

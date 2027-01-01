@@ -162,7 +162,7 @@ async function listEntries(req, res, tournamentId) {
     const isStaff = !staffResult.error && Boolean(staffResult.staff);
     if (isStaff) {
       if (denyCrossVenue(res, staffResult.staff, tournament)) return;
-    } else if (!isPublicTournamentRow(tournament)) {
+    } else if (!isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
@@ -277,7 +277,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // not reach another room's event. See src/lib/commander/venueScope.js.
     if (auth.staff) {
       if (denyCrossVenue(res, auth.staff, tournament)) return;
-    } else if (!isPublicTournamentRow(tournament)) {
+    } else if (!isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 

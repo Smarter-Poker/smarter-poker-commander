@@ -382,6 +382,12 @@ export default function CommanderLogin() {
             window.location.href = playerReturnTarget;
             return;
           }
+          if (String(session.user.email || '').trim().toLowerCase() === 'demo@clubjaqk.com') {
+            try {
+              localStorage.setItem('commander_demo_mode', 'jaqk');
+              localStorage.setItem('commander_active_venue_id', '1996');
+            } catch { /* ignore storage restrictions */ }
+          }
           // A healthy staff session is only reusable when it belongs to THIS
           // Supabase user - a different account signed in on the same device
           // must get its own session, not the previous owner's venue.
@@ -476,6 +482,22 @@ export default function CommanderLogin() {
       if (playerReturnTarget) {
         window.location.href = playerReturnTarget;
         return;
+      }
+
+      if (email.trim().toLowerCase() === 'demo@clubjaqk.com') {
+        try {
+          localStorage.setItem('commander_demo_mode', 'jaqk');
+          localStorage.setItem('commander_active_venue_id', '1996');
+        } catch {
+          /* ignore storage restrictions */
+        }
+        // Pulse 24/7 Club JAQK live floor heartbeat & mint commander_admin_session PIN cookie
+        await fetch('/api/commander/demo/jaqk-launch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ surface: '/commander/dashboard' }),
+        }).catch(() => null);
       }
 
       const ok = await completeLogin(data.user, data.session.access_token, rememberMe);

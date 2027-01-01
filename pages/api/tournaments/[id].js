@@ -135,7 +135,7 @@ async function getTournament(req, res, id) {
     const isVenueStaff = !!(staffCheck && staffCheck.staff &&
       String(staffCheck.staff.venue_id) === String(tournament.venue_id));
 
-    if (!isVenueStaff && !isPublicTournamentRow(tournament)) {
+    if (!isVenueStaff && !isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
