@@ -220,6 +220,7 @@ describe('pages/api/members/search.js (Security & RG P0)', () => {
         error: null,
       };
     };
+    const futureExclusionExpiry = `${new Date().getUTCFullYear() + 2}-01-01T00:00:00.000Z`;
     mockTables.commander_self_exclusions = {
       data: [
         {
@@ -227,7 +228,7 @@ describe('pages/api/members/search.js (Security & RG P0)', () => {
           player_id: 'auth-u-1',
           venue_id: 101,
           reason: 'Self Requested',
-          expires_at: '2027-01-01T00:00:00.000Z',
+          expires_at: futureExclusionExpiry,
           lifted_at: null,
         },
       ],
@@ -246,7 +247,7 @@ describe('pages/api/members/search.js (Security & RG P0)', () => {
     expect(bob.qr_code).toBe('CMD-101-abc12345');
     expect(bob.is_banned).toBe(true);
     expect(bob.is_excluded).toBe(true);
-    expect(bob.exclusion_expires_at).toBe('2027-01-01T00:00:00.000Z');
+    expect(bob.exclusion_expires_at).toBe(futureExclusionExpiry);
   });
 });
 

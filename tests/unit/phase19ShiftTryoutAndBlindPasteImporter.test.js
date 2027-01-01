@@ -827,4 +827,25 @@ describe('5. Phase 19 Static Guardrails (Bundle Isolation, Same-Origin CORS Brid
     expect(editorSrc).toContain('Import Schedule');
     expect(editorSrc).not.toContain('Auto-Build Structure');
   });
+
+  it('hardens promo1099MiscAggregator taxYear alias and tax/member tests against UTC vs America/Chicago New Year rollovers', async () => {
+    const { aggregateVenuePromo1099Misc } = await import(
+      '../../src/lib/commander/promo1099MiscAggregator.js'
+    );
+    const emptyReport = await aggregateVenuePromo1099Misc(null, {
+      venueId: 1996,
+      taxYear: 2026,
+    });
+    expect(emptyReport.year).toBe(2026);
+
+    const p5Src = read('tests/unit/phase5HardeningGuards.law.test.js');
+    expect(p5Src).toContain("timeZone: 'America/Chicago'");
+
+    const p6Src = read('tests/unit/phase6LaneCTaxNvrAudit.law.test.js');
+    expect(p6Src).not.toMatch(/const\s+TAX_YEAR\s*=\s*2026\b/);
+    expect(p6Src).toContain('new Date().getUTCFullYear()');
+
+    const w2Src = read('tests/unit/wave2-members.test.js');
+    expect(w2Src).not.toContain("expires_at: '2027-01-01T00:00:00.000Z'");
+  });
 });
