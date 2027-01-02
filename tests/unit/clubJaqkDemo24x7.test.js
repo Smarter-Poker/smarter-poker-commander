@@ -3406,7 +3406,10 @@ describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 
     const floorStaffAfter = harness.db.tables.commander_staff.find((s) => s.id === 'floor-1996');
     expect(floorStaffAfter?.qr_code).toMatch(/^STAFF-1996-/);
     expect((harness.db.tables.commander_staff_shifts || []).length).toBeGreaterThanOrEqual(20);
-    expect((harness.db.tables.commander_floor_calls || []).filter((c) => ['pending', 'acknowledged'].includes(c.status)).length).toBeGreaterThanOrEqual(2);
+    // The demo never calls the floor by itself: its floor calls are resolved history only.
+    const demoCalls = harness.db.tables.commander_floor_calls || [];
+    expect(demoCalls.length).toBeGreaterThanOrEqual(4);
+    expect(demoCalls.every((c) => c.status === 'resolved')).toBe(true);
     expect((harness.db.tables.commander_shift_handoffs || []).length).toBeGreaterThanOrEqual(2);
     expect((harness.db.tables.commander_cashier_drawers || []).some((d) => d.status === 'open')).toBe(true);
 

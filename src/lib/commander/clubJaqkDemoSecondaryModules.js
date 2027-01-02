@@ -8,7 +8,7 @@
  *   - High Hands, Active Promotions, Progressive Jackpots & Promotion Awards
  *   - Active League Season (event_results + adjustments + memberships + standings) & Qualifying Freeroll
  *   - Normalized `STAFF-1996-*` Badges, Active Dealers, Fresh (<10h) Clocked-In Shifts, Weekly Schedule,
- *     Live + Grade-A Resolved Floor Calls, Shift Handoffs & Open Cashier Drawer
+ *     Grade-A Resolved Floor Calls, Shift Handoffs & Open Cashier Drawer
  *   - AI Churn Prediction Historical Sessions + Win-Back Attribution, Comp Rates & Comp Log,
  *     Live Activity Feed, Incidents, Feature-Table Stream, 14-Day Analytics, Multi-Type Cage Ledger,
  *     Online Table Displays, Club Announcements, W-2G Tax Events & Audit Logs
@@ -1287,7 +1287,8 @@ async function syncClubJaqkStaffShiftsCallsAndHandoffs(
       }
     }
 
-    // 5. Floor Calls: maintain 2 fresh active calls (<12m old) + Grade-A (<55s) resolved SLA calls today
+    // 5. Floor Calls: resolved history for today's reports only. Never an open call: an open one alerts
+    // staff screens, and the job re-created it each time it was cleared. It never touches a real call either.
     const { data: callsRaw, error: fcReadErr } = await supabaseAdmin
       .from('commander_floor_calls')
       .select('id, status, created_at')
@@ -1298,59 +1299,8 @@ async function syncClubJaqkStaffShiftsCallsAndHandoffs(
     if (fcReadErr) console.warn('[clubJaqkSecondary] floor_calls read warning:', fcReadErr.message || fcReadErr);
     const calls = Array.isArray(callsRaw) ? callsRaw : [];
 
-    const openCalls = calls.filter((c) => ['pending', 'acknowledged', 'en_route'].includes(c.status));
-    const staleOpenCallIds = openCalls
-      .filter((c) => {
-        const ms = Date.parse(c.created_at || '');
-        return !Number.isFinite(ms) || nowMs - ms > 18 * 60 * 1000;
-      })
-      .map((c) => c.id);
-
-    if (staleOpenCallIds.length > 0) {
-      const { error: resStaleErr } = await supabaseAdmin
-        .from('commander_floor_calls')
-        .update({
-          status: 'resolved',
-          responded_by: floorStaffId,
-          responded_at: new Date(nowMs - 14 * 60 * 1000).toISOString(),
-          resolved_at: new Date(nowMs - 12 * 60 * 1000).toISOString(),
-          resolution: 'Floor Ruling & Chip Count Completed At Table',
-        })
-        .in('id', staleOpenCallIds)
-        .eq('venue_id', JAQK_VENUE_ID);
-      if (resStaleErr) console.warn('[clubJaqkSecondary] resolve aged floor calls warning:', resStaleErr.message || resStaleErr);
-    }
-
-    const remainingFreshOpen = openCalls.length - staleOpenCallIds.length;
-    const resolvedTodayCount = calls.filter((c) => c.status === 'resolved').length + staleOpenCallIds.length;
+    const resolvedTodayCount = calls.filter((c) => c.status === 'resolved').length;
     const callsToInsert = [];
-
-    if (remainingFreshOpen < 2) {
-      callsToInsert.push(
-        {
-          venue_id: JAQK_VENUE_ID,
-          table_number: 2,
-          reason: 'chip_fill',
-          priority: 'normal',
-          description: 'Player Requested $1,000 Chip Reload At Seat 4 (1/3 NLH)',
-          called_by: 'Dealer Carlos Vega',
-          status: 'pending',
-          created_at: new Date(nowMs - 3 * 60 * 1000).toISOString(),
-        },
-        {
-          venue_id: JAQK_VENUE_ID,
-          table_number: 5,
-          reason: 'ruling',
-          priority: 'high',
-          description: 'Side-Pot All-In Stack Count Verification (2/5 PLO)',
-          called_by: 'Dealer Jake Harper',
-          status: 'acknowledged',
-          responded_by: floorStaffId,
-          responded_at: new Date(nowMs - 4 * 60 * 1000 + 28 * 1000).toISOString(),
-          created_at: new Date(nowMs - 4 * 60 * 1000).toISOString(),
-        },
-      );
-    }
 
     if (resolvedTodayCount < 4) {
       for (let rIdx = 0; rIdx < 4; rIdx += 1) {

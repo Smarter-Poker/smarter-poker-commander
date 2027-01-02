@@ -28,6 +28,8 @@ function getSupabase() {
 
 const VALID_PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 const DUPLICATE_WINDOW_MS = 30 * 1000;
+// The Waiting List TV shows a call only once nobody has answered it for this long.
+export const UNANSWERED_AFTER_MS = 3 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FLOOR_QUICK_ACTION_MAP = Object.freeze({
   claim_call: { status: 'acknowledged', defaultResolution: null, label: 'Claimed Ruling' },
@@ -87,8 +89,10 @@ export default async function handler(req, res) {
 
         query = query.eq('venue_id', effectiveVenueId);
 
-        if (staffResult.isTvDevice) {
-          query = query.in('status', ['pending', 'acknowledged', 'en_route']);
+        // Every paired device gets this rule, so a screen still on an old build obeys it too.
+        if (staffResult.isTvDevice || req.query.unanswered === '1') {
+          query = query.eq('status', 'pending')
+            .lte('created_at', new Date(Date.now() - UNANSWERED_AFTER_MS).toISOString());
         } else if (status) {
           const statuses = String(status).split(',').map(s => s.trim()).filter(Boolean);
           if (statuses.length === 1) {

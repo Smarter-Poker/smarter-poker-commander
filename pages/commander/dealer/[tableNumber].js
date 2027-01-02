@@ -117,10 +117,6 @@ import {
   collectTabletTelemetry,
 } from '../../../src/lib/commander/tabletTelemetry';
 
-const GlobalFloorCallOverlay = dynamic(
-  () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
-  { ssr: false }
-);
 const TabletBatchVerifyModal = dynamic(
   () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletBatchVerifyModal),
   { ssr: false }
@@ -6713,14 +6709,6 @@ export default function DealerTablet() {
         )}
       </div>
     
-      {effectiveVenueId && (
-        <GlobalFloorCallOverlay
-          venueId={effectiveVenueId}
-          fetcher={createDealerFetch(effectiveVenueId)}
-          isPreview={isPreview}
-        />
-      )}
-
       {/* TOAST */}
       {toast && (
         <div style={{

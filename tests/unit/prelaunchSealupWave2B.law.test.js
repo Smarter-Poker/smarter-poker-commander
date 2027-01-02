@@ -464,12 +464,11 @@ describe('Wave 2B Pre-Launch Root-Cause Regression Laws (Floor Tablets & Tournam
     const kioskPageSrc = readSrc('pages/commander/kiosk.js');
     expect(kioskPageSrc).toContain('code: successMeta.rawCode');
     expect(kioskPageSrc).toContain('attachHidScannerWedge');
-    expect(kioskPageSrc).toContain('<GlobalFloorCallOverlay');
+    expect(kioskPageSrc).not.toContain('GlobalFloorCallOverlay');
 
     const overlaySrc = readSrc('src/components/commander/shared/GlobalFloorCallOverlay.jsx');
     expect(overlaySrc).toContain("'/commander/displays/pair'");
     expect(overlaySrc).not.toContain("'/commander/pair'");
-    expect(overlaySrc).toContain('isUnstaffedPatronKiosk');
     expect(isCashierExcludedPath('/commander/kiosk')).toBe(false);
     expect(isCashierExcludedPath('/commander/displays/pair')).toBe(true);
     expect(isCashierExcludedPath('/commander/td')).toBe(false);
