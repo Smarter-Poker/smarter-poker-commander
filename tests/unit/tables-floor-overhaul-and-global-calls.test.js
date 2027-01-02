@@ -2,6 +2,7 @@
  * Regression suite for Commander Tables & Floor Overhaul + Room-Wide Flashing Floor Calls
  */
 import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
-describe('GlobalFloorCallOverlay room-wide coverage and cashier exclusion', () => {
+describe('GlobalFloorCallOverlay screens and cashier exclusion', () => {
   it('excludes all cashier paths, cashier customer displays, login routes, and cashier role', () => {
     expect(isCashierExcludedPath('/commander/cashier')).toBe(true);
     expect(isCashierExcludedPath('/commander/cashier/fills')).toBe(true);
@@ -33,18 +34,33 @@ describe('GlobalFloorCallOverlay room-wide coverage and cashier exclusion', () =
     expect(isCashierRole(null)).toBe(false);
   });
 
-  it('is lazy-mounted on CommanderLayout, TvDisplayShell, dealer tablet, table tablet, and kiosk', () => {
-    for (const rel of [
-      'src/components/commander/shared/CommanderLayout.jsx',
+  // Owner rule, 2027-01-02: staff computers and Tournament Director tablets only.
+  it('mounts on CommanderLayout and, for unanswered calls only, the Waiting List TV', () => {
+    const mounts = execFileSync('git', ['grep', '-l', '<GlobalFloorCallOverlay', '--', 'pages', 'src'], { cwd: ROOT, encoding: 'utf8' })
+      .trim().split('\n').sort();
+    expect(mounts).toEqual([
       'src/components/commander/displays/TvDisplayShell.jsx',
-      'pages/commander/dealer/[tableNumber].js',
-      'pages/commander/tablet/[tableNumber].js',
-      'pages/commander/kiosk.js',
-    ]) {
-      const src = read(rel);
-      expect(src, `${rel} must lazily load GlobalFloorCallOverlay`).toMatch(/GlobalFloorCallOverlay\s*=\s*dynamic\(/);
-      expect(src, `${rel} must render <GlobalFloorCallOverlay`).toContain('<GlobalFloorCallOverlay');
+      'src/components/commander/shared/CommanderLayout.jsx',
+    ]);
+    const shell = read('src/components/commander/displays/TvDisplayShell.jsx');
+    expect(shell.match(/<GlobalFloorCallOverlay/g)).toHaveLength(1);
+    expect(shell).toMatch(/screenName === 'Waitlist' && \(\s*<GlobalFloorCallOverlay venueId=\{venueId\} unansweredOnly /);
+    expect(read('pages/commander/displays/waitlist.js')).toContain('screenName="Waitlist"');
+    for (const rel of ['tables', 'players', 'clock', 'register', 'index']) {
+      expect(read(`pages/commander/td/[tournamentId]/${rel}.js`)).toContain('<CommanderLayout');
     }
+    expect(read('pages/commander/tournaments/[id]/clock-display.js')).not.toContain('screenName="Waitlist"');
+  });
+
+  it('hides floor calls on the wallboard unless a staff computer opened it', () => {
+    const wallboard = read('pages/commander/displays/floor-wallboard.js');
+    expect(wallboard).toContain('const showFloorCalls = isPreview && !isTvMode;');
+    expect(wallboard).toContain('const showCalls = showFloorCalls && (');
+    expect(wallboard).toContain('{showFloorCalls && (');
+    expect(wallboard).toContain('feeds: { ...attention.feeds, calls: null }');
+  });
+
+  it('keeps the flashing Floor Call banner and its one-tap clear', () => {
 
     const overlaySrc = read('src/components/commander/shared/GlobalFloorCallOverlay.jsx');
     expect(overlaySrc).toContain('FLOOR CALL');

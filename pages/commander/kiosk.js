@@ -47,7 +47,6 @@ import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/Kio
 const KioskAccountPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskAccountPanel'), { ssr: false });
 const KioskRewardsPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskRewardsPanel'), { ssr: false });
 const KioskSelfSignup = dynamic(() => import('../../src/components/commander/kiosk/KioskSelfSignup'), { ssr: false });
-const GlobalFloorCallOverlay = dynamic(() => import('../../src/components/commander/shared/GlobalFloorCallOverlay'), { ssr: false });
 const RoomAnnouncementBanner = dynamic(() => import('../../src/components/commander/shared/RoomAnnouncementBanner'), { ssr: false });
 const KioskNumericKeypad = dynamic(
   () => import('../../src/components/commander/kiosk/KioskSecondaryOverlays').then((m) => m.KioskNumericKeypad),
@@ -2951,8 +2950,6 @@ export default function MembershipKiosk() {
           <p>Powered By Smarter.Poker</p>
         </footer>
       </main>
-
-      {venueId && <GlobalFloorCallOverlay venueId={venueId} canClear={false} />}
 
       {/* TOAST */}
       {toast && (

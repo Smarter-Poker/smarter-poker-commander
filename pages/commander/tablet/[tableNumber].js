@@ -142,10 +142,6 @@ const CashAlerts = dynamic(
     () => import('../../../src/components/commander/tablets/DealerTools').then(m => m.CashAlerts),
     { ssr: false }
 );
-const GlobalFloorCallOverlay = dynamic(
-    () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
-    { ssr: false }
-);
 const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
     { ssr: false }
@@ -3284,14 +3280,6 @@ export default function TabletDisplay() {
                         transition: 'opacity 0.6s ease',
                         zIndex: 49,
                     }}
-                />
-            )}
-
-            {venueId && (
-                <GlobalFloorCallOverlay
-                    venueId={venueId}
-                    fetcher={buildGuardedFetch()}
-                    isPreview={preview}
                 />
             )}
 

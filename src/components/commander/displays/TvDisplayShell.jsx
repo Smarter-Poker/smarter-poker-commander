@@ -1018,13 +1018,9 @@ export default function TvDisplayShell({
           </div>
         </div>
       )}
-      {!skipOverlays && venueId && (
-        <GlobalFloorCallOverlay
-          venueId={venueId}
-          screenName={screenName}
-          canClear={false}
-          isPreview={isPreview}
-        />
+      {/* Floor calls never show on room TVs, except one left unanswered on the Waiting List. */}
+      {!skipOverlays && venueId && screenName === 'Waitlist' && (
+        <GlobalFloorCallOverlay venueId={venueId} unansweredOnly isPreview={isPreview} />
       )}
     </TvErrorBoundary>
   );

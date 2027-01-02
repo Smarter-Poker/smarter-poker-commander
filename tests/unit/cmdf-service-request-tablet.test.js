@@ -142,6 +142,30 @@ describe('POST /api/services/request from a table tablet', () => {
     } finally { clock.mockRestore(); }
   });
 
+  it('gives the Waiting List TV only calls nobody answered for 3 minutes, and staff every open call at once', async () => {
+    const { default: floorCalls } = await import('../../pages/api/floor-calls');
+    const floor = staffRow('operator-a', 12, 'floor');
+    harness.db.tables.commander_staff.push(floor);
+    const row = (id, status, ageSec) => ({ id, venue_id: 12, table_number: 3, reason: 'floor_request', status,
+      created_at: new Date(Date.now() - ageSec * 1000).toISOString() });
+    harness.db.tables.commander_floor_calls = [
+      row('fresh', 'pending', 5), row('almost', 'pending', 170), row('unanswered', 'pending', 185),
+      row('claimed', 'acknowledged', 600), row('walking', 'en_route', 600), row('done', 'resolved', 600),
+    ];
+    const ids = async (headers, query) => {
+      const res = await call(floorCalls, { method: 'GET', headers, query: { venue_id: '12', ...query } });
+      expect(res.statusCode).toBe(200);
+      return res.body.data.map((c) => c.id).sort();
+    };
+    const open = { status: 'pending,acknowledged,en_route' };
+    const tv = { 'x-device-credential': signDeviceCredential({ kind: 'tv', venue_id: 12, device_id: 'tv-1', version: 2 }) };
+    expect(await ids(tv, { unanswered: '1' })).toEqual(['unanswered']);
+    expect(await ids(tv, open)).toEqual(['unanswered']);
+    const staff = await staffHeader(floor);
+    expect(await ids(staff, { unanswered: '1' })).toEqual(['unanswered']);
+    expect(await ids(staff, open)).toEqual(['almost', 'claimed', 'fresh', 'unanswered', 'walking']);
+  });
+
   it('restricted: a forged device credential is refused, not treated as an unpaired tablet', async () => {
     const res = await post(tabletBody(), { 'x-device-credential': 'eyJ2IjoxfQ.not-a-signature' });
     expect(res.statusCode).toBe(401);

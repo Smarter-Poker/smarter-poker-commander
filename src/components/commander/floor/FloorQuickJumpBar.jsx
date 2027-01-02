@@ -110,7 +110,7 @@ export function buildQuickJumpActions(rawQuery = '', { tables = [] } = {}) {
       label: 'Pit Boss Wallboard',
       subtitle: 'Live Room Overview Display',
       icon: 'monitor',
-      href: '/commander/displays/floor-wallboard',
+      href: '/commander/displays/floor-wallboard?preview=1',
       keywords: 'wallboard display tv command pit boss',
     },
     {

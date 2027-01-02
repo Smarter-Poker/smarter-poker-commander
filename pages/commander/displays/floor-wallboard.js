@@ -354,6 +354,9 @@ export default function FloorWallboardDisplay() {
   const tvBarTimerRef = useRef(null);
 
   const isPreview = router.query.preview === '1';
+  // Floor calls show on the staff computer view only, never on a room TV.
+  const showFloorCalls = isPreview && !isTvMode;
+  const cycleViews = showFloorCalls ? CYCLE_VIEWS : CYCLE_VIEWS.filter((view) => view !== 'calls');
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
@@ -543,10 +546,10 @@ export default function FloorWallboardDisplay() {
   useEffect(() => {
     if (!autoCycle) return undefined;
     const timer = setInterval(() => {
-      setCycleIndex((idx) => (idx + 1) % CYCLE_VIEWS.length);
+      setCycleIndex((idx) => (idx + 1) % cycleViews.length);
     }, 12000);
     return () => clearInterval(timer);
-  }, [autoCycle]);
+  }, [autoCycle, cycleViews.length]);
 
   // Wake lock + fullscreen change tracking
   useEffect(() => {
@@ -584,8 +587,12 @@ export default function FloorWallboardDisplay() {
 
   const nowMs = now ? now.getTime() : 0;
   const model = useMemo(
-    () => buildWallboardModel({ tables, attention, rotationData, rotations, waitlist, nowMs, downMinutes }),
-    [tables, attention, rotationData, rotations, waitlist, nowMs, downMinutes]
+    () => buildWallboardModel({
+      tables,
+      attention: showFloorCalls || !attention ? attention : { ...attention, feeds: { ...attention.feeds, calls: null } },
+      rotationData, rotations, waitlist, nowMs, downMinutes,
+    }),
+    [tables, attention, showFloorCalls, rotationData, rotations, waitlist, nowMs, downMinutes]
   );
 
   const urgentCueIds = useMemo(() => {
@@ -609,9 +616,9 @@ export default function FloorWallboardDisplay() {
   });
 
   const densityCfg = WALLBOARD_DENSITY_CONFIG[density] || WALLBOARD_DENSITY_CONFIG.standard;
-  const activeView = autoCycle ? CYCLE_VIEWS[cycleIndex] : 'all';
+  const activeView = autoCycle ? (cycleViews[cycleIndex] || 'all') : 'all';
   const showTables = activeView === 'all' || activeView === 'tables';
-  const showCalls = activeView === 'all' || activeView === 'calls';
+  const showCalls = showFloorCalls && (activeView === 'all' || activeView === 'calls');
   const showWaitlist = activeView === 'all' || activeView === 'waitlist';
 
   const tvControls = (
@@ -753,7 +760,7 @@ export default function FloorWallboardDisplay() {
         )}
 
         {/* Room Summary KPIs Strip */}
-        <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 cmd-tv-desktop-px-8 py-3 grid grid-cols-2 sm:grid-cols-5 cmd-tv-desktop-cols-5 gap-3 flex-shrink-0">
+        <section aria-label="Room Summary KPIs" className={`bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 cmd-tv-desktop-px-8 py-3 grid grid-cols-2 ${showFloorCalls ? 'sm:grid-cols-5 cmd-tv-desktop-cols-5' : 'sm:grid-cols-4 cmd-tv-desktop-cols-4'} gap-3 flex-shrink-0`}>
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Active Tables')}</p>
             <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">
@@ -768,12 +775,14 @@ export default function FloorWallboardDisplay() {
               <span className="text-sm font-bold text-[#F2F7FF] ml-1.5">{model.kpis.occupancy_pct}%</span>
             </p>
           </div>
-          <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.active_calls > 0 ? 'border-[#EF4444] bg-[#EF4444]/15' : 'border-[#2A4560] bg-[#040D18]'}`}>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Active Floor Calls')}</p>
-            <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.active_calls > 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
-              {model.kpis.active_calls}
-            </p>
-          </div>
+          {showFloorCalls && (
+            <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.active_calls > 0 ? 'border-[#EF4444] bg-[#EF4444]/15' : 'border-[#2A4560] bg-[#040D18]'}`}>
+              <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Active Floor Calls')}</p>
+              <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.active_calls > 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
+                {model.kpis.active_calls}
+              </p>
+            </div>
+          )}
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">{tr('Waitlist Players')}</p>
             <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">{model.kpis.total_waiting}</p>

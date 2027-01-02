@@ -1103,6 +1103,9 @@ html[data-tv-display-active="1"][data-tv-remote-scale="1.25"] .cmd-tv-floor-stri
   [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-rows-1 {
     grid-template-rows: minmax(0, 1fr) !important;
   }
+  [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
   [data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-5 {
     grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
   }

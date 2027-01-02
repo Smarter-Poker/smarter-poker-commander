@@ -1,13 +1,12 @@
 /**
  * GlobalFloorCallOverlay
  *
- * Room-wide red flashing Floor Call alert mounted across ALL Club Commander
- * computers, tablets, kiosks, and wall displays EXCEPT the Cashier terminal
- * (`/commander/cashier*`, `/commander/displays/cashier-customer*`, and cashier role).
- *
- * When a dealer pushes the Floor button (or any floor call is pending / active),
- * every non-cashier device in the room flashes red with the Table Number until
- * floor staff clicks "Clear Floor Call", resolving the call across all devices.
+ * Red flashing Floor Call alert. Owner rule, 2027-01-02:
+ *  - Staff computers and Tournament Director tablets (CommanderLayout) show every
+ *    open call at once, except the Cashier terminal and cashier role.
+ *  - The Waiting List TV (`unansweredOnly`) shows a call only after nobody has
+ *    answered it for 3 minutes. The server applies that age, not the TV's clock.
+ *  - No other TV, the tournament clock, dealer / table tablet or kiosk mounts it.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -78,9 +77,7 @@ function formatReasonLabel(reason) {
 
 export default function GlobalFloorCallOverlay({
   venueId: propVenueId = null,
-  canClear: propCanClear,
-  fetcher = null,
-  screenName = '',
+  unansweredOnly = false,
   isPreview = false,
   positionMode = 'fixed',
 }) {
@@ -91,8 +88,6 @@ export default function GlobalFloorCallOverlay({
   const [clearError, setClearError] = useState('');
   const [nowMs, setNowMs] = useState(null);
   const mountedRef = useRef(true);
-  const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -116,21 +111,16 @@ export default function GlobalFloorCallOverlay({
   const pathname = router?.pathname || (typeof window !== 'undefined' ? window.location?.pathname || '' : '');
   const cleanPathname = String(pathname || '').split('?')[0].toLowerCase().replace(/\/+$/, '');
   const isFloorCallsBoard = cleanPathname === '/commander/floor-calls';
-  const isUnstaffedPatronKiosk =
-    (cleanPathname === '/commander/kiosk' || cleanPathname.startsWith('/commander/kiosk/')) && !staff;
   const excluded = Boolean(
     isPreview
     || isFloorCallsBoard
-    || isUnstaffedPatronKiosk
     || isCashierExcludedPath(pathname)
-    || String(screenName || '').toLowerCase() === 'cashier-customer'
     || isCashierRole(staff)
   );
 
+  const hasStaff = Boolean(staff);
   const resolvedVenueId = propVenueId || staff?.venue_id || null;
-  const effectiveCanClear = propCanClear !== undefined
-    ? Boolean(propCanClear)
-    : Boolean(staff && canRoleAccessRoute(staff.role, '/commander/floor-calls'));
+  const effectiveCanClear = Boolean(!unansweredOnly && staff && canRoleAccessRoute(staff.role, '/commander/floor-calls'));
 
   const fetchActiveCalls = useCallback(async () => {
     if (excluded || !resolvedVenueId) {
@@ -139,11 +129,9 @@ export default function GlobalFloorCallOverlay({
     }
     try {
       let res;
-      const url = `/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${encodeURIComponent(resolvedVenueId)}`;
-      if (typeof fetcherRef.current === 'function') {
-        res = await fetcherRef.current(url);
-      } else if (!effectiveCanClear && !staff) {
-        // Passive device read (TV display / kiosk): attach stored device credential via
+      const url = `/api/commander/floor-calls?${unansweredOnly ? 'unanswered=1' : 'status=pending,acknowledged,en_route'}&venue_id=${encodeURIComponent(resolvedVenueId)}`;
+      if (!hasStaff) {
+        // Passive device read (Waiting List TV): attach stored device credential via
         // plain fetch so a transient or unconfigured 401 never triggers TV revocation.
         let deviceHeaders = tvCredentialHeaders(null, resolvedVenueId);
         if (!deviceHeaders[DEVICE_CREDENTIAL_HEADER]) {
@@ -165,7 +153,7 @@ export default function GlobalFloorCallOverlay({
     } catch {
       // Transient poll errors leave current state intact until next sync
     }
-  }, [excluded, resolvedVenueId]);
+  }, [excluded, resolvedVenueId, unansweredOnly, hasStaff]);
 
   useCommanderSync(excluded ? null : resolvedVenueId, fetchActiveCalls, { entities: ['floor_calls'] });
 
@@ -195,8 +183,7 @@ export default function GlobalFloorCallOverlay({
     setClearingId(call.id);
     setClearError('');
     try {
-      const doFetch = typeof fetcherRef.current === 'function' ? fetcherRef.current : commanderFetch;
-      const putStatus = (status, resolution) => doFetch('/api/commander/floor-calls', {
+      const putStatus = (status, resolution) => commanderFetch('/api/commander/floor-calls', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: call.id, status, ...(resolution ? { resolution } : {}) }),

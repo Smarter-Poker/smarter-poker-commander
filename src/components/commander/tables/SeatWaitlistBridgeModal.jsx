@@ -372,7 +372,7 @@ export function TablesWave3OpsDeck({
       openQuickJump: () => setShowQuickJump(true),
       openAuditLog: () => setShowAuditPanel(true),
       printPitSheet: handlePrintPitSheet,
-      openWallboard: () => router.push('/commander/displays/floor-wallboard').catch(() => {}),
+      openWallboard: () => router.push('/commander/displays/floor-wallboard?preview=1').catch(() => {}),
       openTvRemote: () => setShowTvRemote(true),
     };
     return () => { opsToolsRef.current = null; };
