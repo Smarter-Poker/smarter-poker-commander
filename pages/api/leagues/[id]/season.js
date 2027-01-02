@@ -113,6 +113,7 @@ import { templateRules } from '../templates';
 import { normalizeCashTxPaymentMethod } from '../../../../src/lib/commander/paymentMethods';
 import { sameOperatorVenueIds, verifySharedVenueOperator } from '../../../../src/lib/commander/crossVenueVouchers';
 import { CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { isClubJaqkProtectedDemoMutation } from '../../../../src/lib/commander/clubJaqkDemo24x7';
 
 const LEAGUE_FINANCE_VIEW_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'cashier'];
 const LEAGUE_TAX_EXPORT_ROLES = ['owner', 'manager', 'admin', 'gm', 'cashier'];
@@ -614,6 +615,20 @@ async function seasonEvents(sb, league) {
 async function handleAction(req, res, league, staff) {
   const body = req.body || {};
   const action = String(body.action || '');
+  if (
+    ['archive_season', 'close_season'].includes(action)
+    && isClubJaqkProtectedDemoMutation(req, staff, leagueHomeVenue(league, staff))
+  ) {
+    return res.status(403).json({
+      success: false,
+      code: 'DEMO_PROTECTED',
+      demo_protected: true,
+      error: {
+        code: 'DEMO_PROTECTED',
+        message: 'Closing Or Archiving The Sample League Season Is Disabled In Shared 24/7 Demo Mode.',
+      },
+    });
+  }
   const handlers = {
     adjust: actAdjust,
     void_adjustment: actVoidAdjustment,
@@ -629,6 +644,7 @@ async function handleAction(req, res, league, staff) {
     link_schedule: actLinkSchedule,
     seed_championship: actSeedChampionship,
     archive_season: actArchive,
+    close_season: actArchive,
     collect_dues: actCollectDues,
     pay_place: actPayPlace,
     undo_merge: actUndoMerge,

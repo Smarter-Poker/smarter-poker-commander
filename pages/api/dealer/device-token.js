@@ -57,6 +57,7 @@ import {
 } from '../../../src/lib/commander/tableTabletAuth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { reconcileDealerDownsAndShifts } from '../../../src/lib/commander/dealerReconciliation';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 const MAX_PAIRED_DEVICES_TRACKED = 200;
 const PING_TTL_MS = 24 * 60 * 60 * 1000;
@@ -2067,6 +2068,17 @@ async function handleDelete(req, res) {
   for (const source of [body, query]) {
     if (Object.hasOwn(source, 'venue_id') && denyCrossVenue(res, manager, source, 'Paired Devices')) return;
   }
+  if (isClubJaqkProtectedDemoMutation(req, manager, manager.venue_id)) {
+    return res.status(403).json({
+      success: false,
+      code: 'DEMO_PROTECTED',
+      demo_protected: true,
+      error: {
+        code: 'DEMO_PROTECTED',
+        message: 'Revoking Or Unpairing Sample Floor Devices Is Disabled In Shared 24/7 Demo Mode.',
+      },
+    });
+  }
   const updatedBy = manager.linked_user_id || manager.user_id || null;
   const sb = getSupabase();
 
@@ -2670,6 +2682,17 @@ export default async function handler(req, res) {
       const manager = await guardManager(req, res);
       if (!manager) return;
       if (Object.hasOwn(body, 'venue_id') && denyCrossVenue(res, manager, body, 'Rotate Table QR')) return;
+      if (isClubJaqkProtectedDemoMutation(req, manager, manager.venue_id)) {
+        return res.status(403).json({
+          success: false,
+          code: 'DEMO_PROTECTED',
+          demo_protected: true,
+          error: {
+            code: 'DEMO_PROTECTED',
+            message: 'Rotating Sample Table Tablet QR Codes Is Disabled In Shared 24/7 Demo Mode.',
+          },
+        });
+      }
       const tableNum = parseTableNumber(body.table_number);
       if (!Number.isInteger(tableNum)) {
         return res.status(400).json({

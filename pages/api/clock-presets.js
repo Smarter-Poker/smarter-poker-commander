@@ -24,6 +24,7 @@ import {
     CLOCK_PRESET_LOCKED_MESSAGE, isClockPresetLocked, lockedDisplayOptions, mayManageClockPresetLocks,
     nextClockPresetUsage, withServerKeys, withoutServerKeys,
 } from '../../src/lib/commander/clockPresetSharing';
+import { isClubJaqkProtectedDemoMutation } from '../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -250,6 +251,17 @@ export default async function handler(req, res) {
       if (req.method === 'DELETE') {
           try {
               if (!venueId) return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Auth Required' } });
+              if (isClubJaqkProtectedDemoMutation(req, staff, venueId)) {
+                  return res.status(403).json({
+                      success: false,
+                      code: 'DEMO_PROTECTED',
+                      demo_protected: true,
+                      error: {
+                          code: 'DEMO_PROTECTED',
+                          message: 'Sample Wall-Clock Presets Cannot Be Deleted In Shared 24/7 Demo Mode.',
+                      },
+                  });
+              }
 
               const presetId = req.query.id || req.body?.id;
               if (!presetId) return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Preset ID Required' } });

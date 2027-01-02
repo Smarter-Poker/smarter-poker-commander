@@ -29,6 +29,7 @@ import { resolveWitnessSigningSecret } from '../../../src/lib/commander/auditWit
 import { sanitizeIpAddress } from '../../../src/lib/commander/exportPermissions';
 import { isMemberIdObjectPathForVenue, removeMemberIdImages } from '../../../src/lib/commander/memberIdStorage';
 import { buildPhoneLookupVariants } from '../../../src/lib/commander/selfExclusionGuard';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 export const LAWFUL_ERASURE_ROLES = Object.freeze(['owner']);
 export const VALID_LEGAL_BASES = Object.freeze([
@@ -101,7 +102,6 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (denyUnlessRole(res, staff, LAWFUL_ERASURE_ROLES, 'Lawful Erasure')) return;
 
     const {
       venue_id,
@@ -110,6 +110,20 @@ export default async function handler(req, res) {
       reason,
       owner_pin,
     } = req.body || {};
+
+    if (isClubJaqkProtectedDemoMutation(req, staff, Number(venue_id ?? staff.venue_id))) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_PROTECTED',
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Lawful Erasure Cannot Be Executed On Shared 24/7 Sample Sandbox Records.',
+        },
+      });
+    }
+
+    if (denyUnlessRole(res, staff, LAWFUL_ERASURE_ROLES, 'Lawful Erasure')) return;
 
     const venueId = Number(venue_id ?? staff.venue_id);
     if (!Number.isInteger(venueId) || venueId <= 0) {

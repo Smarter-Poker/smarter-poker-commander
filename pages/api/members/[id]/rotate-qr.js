@@ -26,6 +26,7 @@ import {
 import { UUID_RE, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { logAudit } from '../../../../src/lib/commander/audit';
 import { normalizeAuditCategory } from '../../../../src/lib/commander/auditCategory';
+import { isClubJaqkProtectedDemoMutation } from '../../../../src/lib/commander/clubJaqkDemo24x7';
 
 async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
@@ -129,6 +130,14 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: 'Member Not Found' });
     }
     if (denyCrossVenue(res, staff, existing, 'Member')) return;
+    if (isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_PROTECTED',
+        demo_protected: true,
+        error: 'Sample Player Card QR Codes Cannot Be Rotated Or Revoked In Shared 24/7 Demo Mode.',
+      });
+    }
 
     if (
       String(existing.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||

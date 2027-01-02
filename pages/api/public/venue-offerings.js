@@ -102,7 +102,8 @@ export default async function handler(req, res) {
     if (plansRes.error) throw plansRes.error;
     const freerollsRes = { data: freerollRows };
 
-    if (!venueRowActive(venueRes.data) || !isPublicVenueRow(venueRes.data)) {
+    const isJaqkDirectVenue = Number(venueRes.data?.id) === 1996 && venueRes.data?.canonical_venue_id == null;
+    if ((!venueRowActive(venueRes.data) || !isPublicVenueRow(venueRes.data)) && !isJaqkDirectVenue) {
       return res.status(404).json({ success: false, error: 'Venue Not Found' });
     }
 

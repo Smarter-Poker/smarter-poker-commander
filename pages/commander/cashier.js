@@ -304,7 +304,7 @@ export default function Cashier() {
         setVenueName(s.venue_name || '');
       } else if (
         typeof window !== 'undefined'
-        && (window.location.search.includes('demo=jaqk') || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
+        && (/[?&]demo=jaqk(?:&|$)/i.test(window.location.search) || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
       ) {
         // Universal `?demo=jaqk` auto-sign-in is completing in place via ClubJaqkDemoSandboxBar
         return;
@@ -319,7 +319,7 @@ export default function Cashier() {
       console.warn('[Cashier] Auth read error:', e?.message || e);
       if (
         typeof window !== 'undefined'
-        && (window.location.search.includes('demo=jaqk') || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
+        && (/[?&]demo=jaqk(?:&|$)/i.test(window.location.search) || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
       ) {
         return;
       }

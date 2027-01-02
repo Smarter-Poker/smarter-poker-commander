@@ -100,6 +100,7 @@ export async function dispatchJaqkHandraiserToWorldHub({
   city,
   state,
   tableCount,
+  vertical,
   rolePersona,
   exploredSurfaces,
   outreachToken,
@@ -133,6 +134,7 @@ export async function dispatchJaqkHandraiserToWorldHub({
         city,
         state,
         tableCount,
+        ...(vertical ? { vertical } : {}),
         rolePersona,
         exploredSurfaces,
         outreachToken: outreachToken || null,
@@ -222,6 +224,18 @@ export default async function handler(req, res) {
     const rawState = cleanBoundedText(body.state, 'TX', 32).toUpperCase();
     const state = /^[A-Z]{2}$/.test(rawState) ? rawState : 'TX';
     const tableCount = normalizeTableCountText(body.table_count ?? body.tableCount);
+    const rawVertical = typeof body.vertical === 'string'
+      ? cleanBoundedText(body.vertical, '', 40).toLowerCase()
+      : '';
+    const isCharityVertical =
+      rawVertical === 'charity' || rawVertical === 'charities' || /^charity(?:_|$)/.test(rawVertical);
+    const rawVenueId = body.venue_id ?? body.venueId;
+    const parsedVenueId =
+      rawVenueId !== null && rawVenueId !== undefined && /^\d+$/.test(String(rawVenueId).trim())
+        ? Number.parseInt(String(rawVenueId).trim(), 10)
+        : null;
+    const cleanVenueId =
+      parsedVenueId && parsedVenueId > 0 && parsedVenueId !== 1996 ? parsedVenueId : null;
     const rolePersona = cleanBoundedText(body.role_persona ?? body.rolePersona, 'gm', 40).toLowerCase();
     const rawSurfaces = Array.isArray(body.explored_surfaces ?? body.exploredSurfaces)
       ? (body.explored_surfaces ?? body.exploredSurfaces)
@@ -282,18 +296,33 @@ export default async function handler(req, res) {
       city,
       state,
       tableCount,
+      vertical: rawVertical || null,
       rolePersona,
       exploredSurfaces,
       outreachToken,
     });
 
     const params = new URLSearchParams();
+    if (isCharityVertical) {
+      params.set('tier', 'charity');
+    }
     params.set('org', rawVenueName);
     params.set('city', city);
     params.set('state', state);
     params.set('tables', tableCount);
     if (cleanEmail) {
       params.set('email', cleanEmail);
+    }
+    if (cleanPhone) {
+      params.set('phone', cleanPhone);
+    }
+    if (cleanVenueId) {
+      params.set('venue_id', String(cleanVenueId));
+    }
+    if (isCharityVertical) {
+      params.set('vertical', 'charity');
+    } else if (rawVertical) {
+      params.set('vertical', rawVertical);
     }
     if (outreachToken) {
       params.set('outreach', outreachToken);

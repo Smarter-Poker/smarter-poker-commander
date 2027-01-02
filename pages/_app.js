@@ -227,8 +227,8 @@ export function shouldShowPublicHeader(pathname) {
 
 export default function CommanderApp({ Component, pageProps }) {
   const router = useRouter();
-  if (typeof window !== 'undefined' && window.location.search.includes('demo=jaqk')) {
-    try { window.sessionStorage.jaqk_dl = window.location.pathname + window.location.search; } catch {}
+  if (typeof window !== 'undefined' && /[?&]demo=jaqk(?:&|$)/i.test(window.location.search)) {
+    try { window.sessionStorage.jaqk_dl = JSON.stringify({ u: window.location.pathname + window.location.search, t: Date.now() }); window.localStorage.removeItem('commander_kiosk_locked'); } catch {}
   }
   const isPublicScreen = isPublicScreenRoute(router.pathname);
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)

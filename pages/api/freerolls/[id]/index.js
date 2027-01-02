@@ -35,6 +35,7 @@ import {
   verifyFeederTargetFreeroll,
 } from '../index';
 import { UUID_RE, isValidRouteUuid } from '../../../../src/lib/commander/uuidGuard';
+import { isClubJaqkProtectedDemoMutation } from '../../../../src/lib/commander/clubJaqkDemo24x7';
 
 export { UUID_RE };
 
@@ -138,6 +139,17 @@ export function computeFreerollAuditDiff(beforeRow = {}, afterRow = {}) {
 }
 
 async function deleteFreeroll(req, res, existing, guard) {
+  if (isClubJaqkProtectedDemoMutation(req, guard, existing.venue_id)) {
+    return res.status(403).json({
+      success: false,
+      code: 'DEMO_PROTECTED',
+      demo_protected: true,
+      error: {
+        code: 'DEMO_PROTECTED',
+        message: 'Sample Qualifying Freerolls Cannot Be Deleted In Shared 24/7 Demo Mode.',
+      },
+    });
+  }
   const { error: delErr } = await getSupabase()
     .from('commander_freerolls')
     .delete()
@@ -170,6 +182,23 @@ async function deleteFreeroll(req, res, existing, guard) {
 
 async function updateFreeroll(req, res, existing, guard) {
   const body = req.body || {};
+  if (
+    body.status !== undefined
+    && ['cancelled', 'closed', 'completed', 'archived'].includes(
+      String(body.status || '').trim().toLowerCase(),
+    )
+    && isClubJaqkProtectedDemoMutation(req, guard, existing.venue_id)
+  ) {
+    return res.status(403).json({
+      success: false,
+      code: 'DEMO_PROTECTED',
+      demo_protected: true,
+      error: {
+        code: 'DEMO_PROTECTED',
+        message: 'Sample Qualifying Freerolls Cannot Be Cancelled Or Closed In Shared 24/7 Demo Mode.',
+      },
+    });
+  }
   if (body.qualification_type && !FREEROLL_QUALIFICATION_TYPE_VALUES.includes(body.qualification_type)) {
     return res.status(400).json({
       success: false,

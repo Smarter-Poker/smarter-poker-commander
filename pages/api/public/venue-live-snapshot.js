@@ -206,16 +206,21 @@ export default async function handler(req, res) {
         .in('status', ['waiting', 'called'])
         .gte('created_at', lookbackIso)
         .limit(500),
-      supabase
-        .from('commander_tournaments')
-        .select('id, name, status, buyin_amount, buyin_fee, guaranteed_pool, scheduled_start, current_entries, players_remaining, settings')
-        .eq('venue_id', venueId)
-        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-        .is('settings->>test_batch', null)
-        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
-        .gte('scheduled_start', lookbackIso)
-        .order('scheduled_start', { ascending: true })
-        .limit(10),
+      (() => {
+        let tq = supabase
+          .from('commander_tournaments')
+          .select('id, name, status, buyin_amount, buyin_fee, guaranteed_pool, scheduled_start, current_entries, players_remaining, broadcast_to_smarter, settings')
+          .eq('venue_id', venueId);
+        if (venueId !== 1996) {
+          tq = tq.or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true');
+        }
+        return tq
+          .is('settings->>test_batch', null)
+          .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
+          .gte('scheduled_start', lookbackIso)
+          .order('scheduled_start', { ascending: true })
+          .limit(10);
+      })(),
       supabase
         .from('commander_tables')
         .select('id, table_number, status, game_type, stakes, max_seats, mode')
@@ -239,7 +244,7 @@ export default async function handler(req, res) {
 
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
-    if (!isPublicVenueRow(venue)) {
+    if (!isPublicVenueRow(venue) && !(Number(venue?.id) === 1996 && venue?.canonical_venue_id == null)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
@@ -263,8 +268,8 @@ export default async function handler(req, res) {
     }
 
     const publicTournaments = (tournaments || [])
-      .filter(isPublicTournamentRow)
-      .map(stripTournamentInternalFields);
+      .filter((t) => isPublicTournamentRow(t, { allowClubJaqkSampleVenue: venueId === 1996 }))
+      .map(({ broadcast_to_smarter: _broadcast, ...tRest }) => stripTournamentInternalFields(tRest));
     const liveGames = mergeLiveTablesWithGames(activeTables || [], activeSessions || [], games || []);
     const snapshot = buildVenueLiveSnapshot({
       venue,

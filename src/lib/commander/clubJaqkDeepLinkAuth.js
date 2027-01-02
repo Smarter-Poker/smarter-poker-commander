@@ -289,13 +289,15 @@ export function shouldBlockRealOwnerHijack({
 } = {}) {
   if (!staff || typeof staff !== 'object') return false;
   const email = String(staff.email || '').trim().toLowerCase();
-  const isRealJaqkOwner = email === JAQK_REAL_OWNER_EMAIL;
+  if (email === JAQK_REAL_OWNER_EMAIL) {
+    return true;
+  }
   const isHealthyRealOwner =
     String(staff.role || '').trim().toLowerCase() === 'owner'
     && staff.is_demo !== true
     && isStaffSessionHealthy(staff);
 
-  if ((isRealJaqkOwner || isHealthyRealOwner) && !explicitDemoRequested) {
+  if (isHealthyRealOwner && !explicitDemoRequested) {
     return true;
   }
   return false;
@@ -669,6 +671,10 @@ export async function runJaqkDeepLinkAutoSignIn({
       releaseDemoKioskAndDeviceLocks(localStore, sessionStore);
       localStore?.setItem('commander_demo_mode', 'jaqk');
       localStore?.setItem('commander_active_venue_id', '1996');
+      const launchedTid = String(data?.floor?.liveTournament?.id || '').trim();
+      if (launchedTid) {
+        sessionStore?.setItem('jaqk_live_tournament_id', launchedTid);
+      }
     } catch {
       /* ignore localStorage restrictions */
     }

@@ -1106,6 +1106,13 @@ export default function TabletDisplay() {
         if (!router.isReady || !tableNumber) return;
         const demoStaffActive = typeof isJaqkDemoTabletSession === 'function' && isJaqkDemoTabletSession();
         if (demoStaffActive) isRevokedRef.current = false;
+        if (
+            !demoStaffActive
+            && typeof window !== 'undefined'
+            && (/[?&]demo=jaqk(?:&|$)/i.test(window.location.search) || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
+        ) {
+            return;
+        }
         const vidParam = venue || (typeof fallbackVenueId !== 'undefined' ? fallbackVenueId : '') || (demoStaffActive ? '1996' : '');
         const credentialVenue = vidParam || (typeof venueIdRef !== 'undefined' ? venueIdRef.current : '') || '';
         if (!preview && isRevokedRef.current && !getDeviceCredential(credentialVenue, tableNumber)) {

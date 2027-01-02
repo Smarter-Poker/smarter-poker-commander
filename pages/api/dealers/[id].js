@@ -13,6 +13,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 import { UUID_RE, isValidRouteUuid } from '../../../src/lib/commander/uuidGuard';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 export { UUID_RE };
 
@@ -128,6 +129,14 @@ export default async function handler(req, res) {
 
       // If deactivating dealer, close any open rotation first AND clear dealing status
       if (updates.is_active === false) {
+        if (isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)) {
+          return res.status(403).json({
+            success: false,
+            code: 'DEMO_PROTECTED',
+            demo_protected: true,
+            error: 'Sample Floor Dealers Cannot Be Deactivated In Shared 24/7 Demo Mode.',
+          });
+        }
         const { error: rotErr } = await getSupabase()
           .from('commander_dealer_rotations')
           .update({ ended_at: new Date().toISOString() })
@@ -168,6 +177,14 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
+      if (isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)) {
+        return res.status(403).json({
+          success: false,
+          code: 'DEMO_PROTECTED',
+          demo_protected: true,
+          error: 'Sample Floor Dealers Cannot Be Deleted In Shared 24/7 Demo Mode.',
+        });
+      }
       // End any open rotations before removing dealer
       const { error: rotErr } = await getSupabase()
         .from('commander_dealer_rotations')

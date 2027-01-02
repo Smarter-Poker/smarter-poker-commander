@@ -72,6 +72,8 @@ export async function checkClubJaqk24x7FloorFreshness(
       { data: rewardStoreItems, error: rewardStoreErr },
       { data: hardwareTelemetry, error: hardwareErr },
       { data: ctrFilings, error: ctrErr },
+      { data: playerReputation, error: repErr },
+      { data: rewardRules, error: rewardRulesErr },
     ] = await Promise.all([
       supabaseAdmin
         .from('commander_venue_settings')
@@ -152,6 +154,16 @@ export async function checkClubJaqk24x7FloorFreshness(
         .select('id')
         .eq('venue_id', JAQK_VENUE_ID)
         .limit(2),
+      supabaseAdmin
+        .from('commander_player_reputation')
+        .select('id')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .limit(4),
+      supabaseAdmin
+        .from('commander_venue_reward_rules')
+        .select('venue_id, enabled, store_enabled')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .maybeSingle(),
     ]);
 
     if (settingsErr) console.warn('[clubJaqkFastCheck] settings read warning:', settingsErr.message || settingsErr);
@@ -167,6 +179,8 @@ export async function checkClubJaqk24x7FloorFreshness(
     if (rewardStoreErr) console.warn('[clubJaqkFastCheck] reward store read warning:', rewardStoreErr.message || rewardStoreErr);
     if (hardwareErr) console.warn('[clubJaqkFastCheck] hardware telemetry read warning:', hardwareErr.message || hardwareErr);
     if (ctrErr) console.warn('[clubJaqkFastCheck] ctr filings read warning:', ctrErr.message || ctrErr);
+    if (repErr) console.warn('[clubJaqkFastCheck] player reputation read warning:', repErr.message || repErr);
+    if (rewardRulesErr) console.warn('[clubJaqkFastCheck] reward rules read warning:', rewardRulesErr.message || rewardRulesErr);
 
     if (!venueSettings || venueSettings.room_open !== true || venueSettings.show_player_names_on_display !== true) {
       return { fresh: false, reason: 'room_closed_or_privacy_masked' };
@@ -226,7 +240,20 @@ export async function checkClubJaqk24x7FloorFreshness(
     const rewardCount = Array.isArray(rewardStoreItems) ? rewardStoreItems.length : 0;
     const hwCount = Array.isArray(hardwareTelemetry) ? hardwareTelemetry.length : 0;
     const ctrCount = Array.isArray(ctrFilings) ? ctrFilings.length : 0;
-    if (menuCount === 0 || rewardCount === 0 || hwCount < 8 || ctrCount === 0) {
+    const repCount = Array.isArray(playerReputation) ? playerReputation.length : 0;
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const expectsUuidReputation =
+      uuidPattern.test(String(demoStaff?.id || ''))
+      || uuidPattern.test(String(demoStaff?.user_id || ''));
+    const rewardRulesReady = Boolean(rewardRules?.enabled === true && rewardRules?.store_enabled === true);
+    if (
+      menuCount === 0
+      || rewardCount === 0
+      || hwCount < 8
+      || ctrCount === 0
+      || (expectsUuidReputation && repCount === 0)
+      || !rewardRulesReady
+    ) {
       return { fresh: false, reason: 'enterprise_modules_need_seed' };
     }
 

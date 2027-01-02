@@ -607,6 +607,14 @@ export default function MembershipKiosk() {
       setStaffMissing(false);
       return;
     }
+    if (
+      !requestedLock
+      && (/[?&]demo=jaqk(?:&|$)/i.test(window.location.search) || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
+    ) {
+      releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
+      setStaffMissing(false);
+      return 'jaqk_demo_pending';
+    }
 
     const storedLock = window.localStorage.getItem('commander_kiosk_locked') === '1';
     const existingDevice = readStoredKioskCredential();
@@ -684,13 +692,16 @@ export default function MembershipKiosk() {
   useIsomorphicLayoutEffect(() => {
     setLang(getCommanderLang());
     const state = { cancelled: false };
+    let holdLoadingForJaqkDemo = false;
     try {
-      bootstrapKioskSession(state);
+      holdLoadingForJaqkDemo = bootstrapKioskSession(state) === 'jaqk_demo_pending';
     } catch (e) {
       console.warn('[kiosk.js]', e);
       setStaffMissing(true);
     } finally {
-      setSessionChecked(true);
+      if (!holdLoadingForJaqkDemo) {
+        setSessionChecked(true);
+      }
     }
     return () => { state.cancelled = true; };
   }, []);
