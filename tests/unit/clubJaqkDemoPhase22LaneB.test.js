@@ -64,7 +64,9 @@ import {
   capturePendingJaqkDeepLink,
   consumePendingJaqkDeepLink,
   hasExplicitJaqkDemoParam,
+  isJaqkDeepLinkInFlight,
   normalizeJaqkRolePersona,
+  peekPendingJaqkDeepLink,
   readTabJaqkDemoRole,
   resolveDemoSurfaceTarget,
   runJaqkDeepLinkAutoSignIn,
@@ -248,8 +250,69 @@ describe('Phase 22 Lane B: Club JAQK Universal Deep-Link, Virtual Print, Tablet 
       state: 'TX',
       pokerTables: 65,
     });
-    // Single-use marker was consumed
+    // Single-use marker was consumed after completion
     expect(consumePendingJaqkDeepLink(window.sessionStorage)).toBeNull();
+
+    // Concurrent SPA race anti-regression: when ClubJaqkDemoSandboxBar begins runJaqkDeepLinkAutoSignIn
+    // on /commander/cashier?demo=jaqk&org=Lodge+Card+Club&role=cashier and a protected page bounces
+    // SPA-side to /commander/login?redirect=/commander/cashier while jaqk-launch is still in flight,
+    // jaqk_dl MUST remain readable mid-flight so login.js joins _inFlightDeepLinkPromise instead of
+    // falling through to autoBridgeThroughHub(), and pendingDeepLink preserves ?org=&role= over ?redirect=!
+    capturePendingJaqkDeepLink(
+      '/commander/cashier?demo=jaqk&org=Lodge+Card+Club&role=cashier',
+      window.sessionStorage,
+    );
+    let resolveLaunch;
+    const delayedFetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveLaunch = resolve;
+        }),
+    );
+    const raceLoginSpy = vi.fn(async () => true);
+
+    const p1 = runJaqkDeepLinkAutoSignIn({
+      currentUrl: '/commander/cashier?demo=jaqk&org=Lodge+Card+Club&role=cashier',
+      routerQuery: { demo: 'jaqk', org: 'Lodge Card Club', role: 'cashier' },
+      fetchImpl: delayedFetch,
+      loadSupabaseClient: async () => ({ auth: { setSession: vi.fn() } }),
+      completeLoginFn: raceLoginSpy,
+    });
+
+    // Mid-flight invariants while fetch is still pending:
+    expect(isJaqkDeepLinkInFlight()).toBe(true);
+    expect(peekPendingJaqkDeepLink(window.sessionStorage)).toBe(
+      '/commander/cashier?demo=jaqk&org=Lodge+Card+Club&role=cashier',
+    );
+
+    // Concurrent call from /commander/login?redirect=/commander/cashier joins p1 with 0 extra fetches
+    const p2 = runJaqkDeepLinkAutoSignIn({
+      currentUrl: '/commander/login?redirect=/commander/cashier',
+      routerQuery: { redirect: '/commander/cashier' },
+      fetchImpl: delayedFetch,
+      completeLoginFn: raceLoginSpy,
+    });
+
+    resolveLaunch({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        access_token: 'jaqk-race-jwt',
+        refresh_token: 'jaqk-race-refresh',
+        user: {
+          id: DEMO_STAFF_SESSION.user_id,
+          email: 'demo@clubjaqk.com',
+          user_metadata: { full_name: 'Marcus Sterling', is_demo_sandbox: true },
+        },
+      }),
+    });
+
+    const [out1, out2] = await Promise.all([p1, p2]);
+    expect(out1).toEqual(out2);
+    expect(out1.redirectTo).toBe('/commander/cashier?org=Lodge+Card+Club&role=cashier');
+    expect(delayedFetch).toHaveBeenCalledTimes(1);
+    expect(isJaqkDeepLinkInFlight()).toBe(false);
+    expect(peekPendingJaqkDeepLink(window.sessionStorage)).toBeNull();
   });
 
   it('Item #2: autoPrintReceipt and autoPrintMemberCard dispatch jaqk:virtual-print-preview and ClubJaqkDemoSandboxBar opens Virtual Hardware Preview Drawer', async () => {

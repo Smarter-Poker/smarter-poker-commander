@@ -481,6 +481,8 @@ describe('Phase 22 Lane A - 19-Table Enterprise Seeding & Sub-350ms Freshness Ga
       total_cash_out: 4200,
       bsa_id: 'BSA-1996-20270101-01',
     });
+    // Generated column `due_date` (`GENERATED ALWAYS AS (business_date + 15) STORED`) must NEVER be written
+    expect(Object.prototype.hasOwnProperty.call(ctrs[0], 'due_date')).toBe(false);
 
     // Item #18: Full-Pit iPad Fleet Hardware Telemetry & Freshness Gate
     const hw = (t.commander_hardware_telemetry || []).filter((r) => r.venue_id === JAQK_VENUE_ID);
@@ -502,7 +504,7 @@ describe('Phase 22 Lane A - 19-Table Enterprise Seeding & Sub-350ms Freshness Ga
     expect(freshCheck.fresh).toBe(true);
     expect(freshCheck.floor.fastPath).toBe(true);
 
-    // Clearing any of service menu, reward store, or hardware telemetry triggers enterprise_modules_need_seed
+    // Clearing any of service menu, reward store, hardware telemetry, or CTR filings triggers enterprise_modules_need_seed
     const savedRewards = [...t.commander_reward_store_items];
     t.commander_reward_store_items = [];
     const staleRewards = await checkClubJaqk24x7FloorFreshness(harness.client(), { nowMs });
@@ -514,6 +516,12 @@ describe('Phase 22 Lane A - 19-Table Enterprise Seeding & Sub-350ms Freshness Ga
     const staleHw = await checkClubJaqk24x7FloorFreshness(harness.client(), { nowMs });
     expect(staleHw).toEqual({ fresh: false, reason: 'enterprise_modules_need_seed' });
     t.commander_hardware_telemetry = savedHw;
+
+    const savedCtrs = [...t.commander_ctr_filings];
+    t.commander_ctr_filings = [];
+    const staleCtrs = await checkClubJaqk24x7FloorFreshness(harness.client(), { nowMs });
+    expect(staleCtrs).toEqual({ fresh: false, reason: 'enterprise_modules_need_seed' });
+    t.commander_ctr_filings = savedCtrs;
   });
 
   it('contains zero emoji pictographs and zero synthetic Test/Sample labels in new enterprise files', () => {

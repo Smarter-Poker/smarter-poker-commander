@@ -302,6 +302,12 @@ export default function Cashier() {
       if (s?.venue_id) {
         setVenueId(s.venue_id);
         setVenueName(s.venue_name || '');
+      } else if (
+        typeof window !== 'undefined'
+        && (window.location.search.includes('demo=jaqk') || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
+      ) {
+        // Universal `?demo=jaqk` auto-sign-in is completing in place via ClubJaqkDemoSandboxBar
+        return;
       } else if (!session) {
         setLoading(false);
         router.replace('/commander/login?redirect=/commander/cashier');
@@ -311,6 +317,12 @@ export default function Cashier() {
       }
     } catch (e) {
       console.warn('[Cashier] Auth read error:', e?.message || e);
+      if (
+        typeof window !== 'undefined'
+        && (window.location.search.includes('demo=jaqk') || Boolean(window.sessionStorage?.getItem('jaqk_dl')))
+      ) {
+        return;
+      }
       setLoading(false);
       router.replace('/commander/login?redirect=/commander/cashier');
     }

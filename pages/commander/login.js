@@ -275,6 +275,13 @@ export default function CommanderLogin() {
       disallowPrefixes: ['/commander/login'],
     });
     const playerReturnTarget = resolvePlayerLoginTarget(router.query);
+    let priorReturnDemoUrl = '';
+    try {
+      priorReturnDemoUrl = sessionStorage.getItem('commander_return_url') || '';
+      if (/[?&]demo=jaqk(?:&|$)/i.test(priorReturnDemoUrl) && !sessionStorage.getItem('jaqk_dl')) {
+        sessionStorage.setItem('jaqk_dl', priorReturnDemoUrl);
+      }
+    } catch { /* Storage may be unavailable. */ }
     if (explicitReturn) {
       try { sessionStorage.setItem('commander_return_url', explicitReturn); } catch { /* Storage may be unavailable. */ }
     }
@@ -288,6 +295,7 @@ export default function CommanderLogin() {
       try {
         const hasJaqkDeepLink =
           String(router.query.demo || '').toLowerCase() === 'jaqk'
+          || /[?&]demo=jaqk(?:&|$)/i.test(priorReturnDemoUrl)
           || (typeof window !== 'undefined'
             && (/[?&]demo=jaqk(?:&|$)/i.test(window.location.search || '')
               || Boolean(window.sessionStorage?.getItem('jaqk_dl'))

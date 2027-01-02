@@ -1855,6 +1855,8 @@ async function syncTokeSettlementsBlindCountsAndCtrFiling(
   const hasCanonicalCtr = existingCtrs.some((c) => String(c.player_key) === 'member:jaqk-vip-01');
   if (!hasCanonicalCtr) {
     const vipMember = memberPool[0] || null;
+    // Note: `commander_ctr_filings.due_date` is `GENERATED ALWAYS AS (business_date + 15) STORED` in PostgreSQL;
+    // never pass `due_date` on INSERT/UPDATE.
     const ctrPayload = {
       venue_id: JAQK_ENTERPRISE_VENUE_ID,
       business_date: todayChicago,
@@ -1862,7 +1864,6 @@ async function syncTokeSettlementsBlindCountsAndCtrFiling(
       player_name: formatMemberFullName(vipMember, 0),
       total_cash_in: 12500,
       total_cash_out: 4200,
-      due_date: addDaysToKey(todayChicago, 15),
       filed_at: nowIso,
       filed_by: String(processedByStaffId || 'staff:jaqk-cage'),
       filed_by_name: JAQK_DEMO_DISPLAY_NAME,
