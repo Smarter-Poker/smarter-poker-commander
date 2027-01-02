@@ -908,9 +908,9 @@ export default function DealerTablet() {
 
   const fetchTabletSync = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
-    const isDemoSession = isClubJaqkDemoBrowserSession();
+    const isDemoSession = typeof isClubJaqkDemoBrowserSession === 'function' && isClubJaqkDemoBrowserSession();
     const vid = table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || (isDemoSession ? '1996' : '');
-    const hasDeviceCred = !isPreview && !isDemoSession && Boolean(getDeviceCredential(vid, tableNumber));
+    const hasDeviceCred = !isPreview && !isDemoSession && typeof getDeviceCredential === 'function' && Boolean(getDeviceCredential(vid, tableNumber));
     if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && !hasDeviceCred && !getStaffSession()) {
       return;
     }

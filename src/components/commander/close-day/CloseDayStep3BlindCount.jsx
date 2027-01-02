@@ -483,11 +483,11 @@ export default function CloseDayStep3BlindCount({ ctx }) {
           variant="primary"
           size="lg"
           onClick={submitClose}
-          disabled={pin.length !== 4 || verifying || (!isDemoSession && checklistBlocking > 0)}
+          disabled={pin.length !== 4 || verifying || checklistBlocking > 0}
           className="w-full mt-4 min-h-[52px] py-4 text-base font-semibold flex items-center justify-center gap-2"
         >
           {verifying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-5 h-5" />}
-          {isDemoSession ? 'Generate Sample Dry-Run Z-Report' : 'Confirm Close & Lock Room'}
+          Confirm Close &amp; Lock Room
         </SatinButton>
       </div>
     </div>

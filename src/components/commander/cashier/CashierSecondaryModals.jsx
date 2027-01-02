@@ -206,8 +206,8 @@ export function CashierPlayerSearchModal({
         </div>
 
         {typeof window !== 'undefined' && isClubJaqkDemoBrowserSession() && (
-          <div data-testid="jaqk-sample-card-picker-cashier-search" className="rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-2.5 space-y-1.5">
-            <p className="text-[11px] font-bold text-[#BDD0E2]">1-Tap Sample Player Card (Simulates Scanner):</p>
+          <div data-testid="jaqk-sample-card-picker-cashier-search" className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-2.5 space-y-1.5">
+            <p className="text-[11px] font-bold text-slate-300">1-Tap Sample Player Card (Simulates Scanner):</p>
             <div className="flex flex-wrap gap-2">
               {JAQK_SAMPLE_PLAYER_CARDS.map((card) => (
                 <SatinButton

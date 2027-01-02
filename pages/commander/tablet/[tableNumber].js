@@ -1104,10 +1104,11 @@ export default function TabletDisplay() {
     /* ─── Data Fetching (plain fetch w/ AbortController - never commanderFetch!) ─── */
     const fetchData = useCallback(async (signal) => {
         if (!router.isReady || !tableNumber) return;
-        const demoStaffActive = isJaqkDemoTabletSession();
-        const vidParam = venue || fallbackVenueId || (demoStaffActive ? '1996' : '');
-        const credentialVenue = vidParam || venueIdRef.current || '';
-        if (!preview && !demoStaffActive && isRevokedRef.current && !getDeviceCredential(credentialVenue, tableNumber)) {
+        const demoStaffActive = typeof isJaqkDemoTabletSession === 'function' && isJaqkDemoTabletSession();
+        if (demoStaffActive) isRevokedRef.current = false;
+        const vidParam = venue || (typeof fallbackVenueId !== 'undefined' ? fallbackVenueId : '') || (demoStaffActive ? '1996' : '');
+        const credentialVenue = vidParam || (typeof venueIdRef !== 'undefined' ? venueIdRef.current : '') || '';
+        if (!preview && isRevokedRef.current && !getDeviceCredential(credentialVenue, tableNumber)) {
             setLoading(false);
             return;
         }

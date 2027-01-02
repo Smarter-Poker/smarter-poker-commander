@@ -47,7 +47,21 @@ import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabl
 import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
 import { useIdlePrivacyClear } from '../../../src/lib/commander/useIdlePrivacyClear';
-import { isClubJaqkDemoBrowserSession, releaseDemoKioskAndDeviceLocks } from '../../../src/lib/commander/clubJaqkDemoSession';
+
+function isJaqkDemoPlayerSession() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = getStaffSession();
+    if (!raw) return false;
+    const staff = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!staff || Number(staff.venue_id) !== 1996) return false;
+    const email = String(staff.email || '').toLowerCase();
+    if (email === 'daniel@bekavactrading.com') return false;
+    return Boolean(staff.is_demo === true || email === 'demo@clubjaqk.com' || window.localStorage?.getItem('commander_demo_mode') === 'jaqk');
+  } catch {
+    return false;
+  }
+}
 
 const PlayerTableLeaguesDrawer = dynamic(
   () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
@@ -405,12 +419,13 @@ function PlayerTable() {
   const fetchDataRef = useRef(null);
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
-    const isDemoSession = isClubJaqkDemoBrowserSession();
-    if (isDemoSession && typeof window !== 'undefined') {
-      releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
+    const isDemoSession = isJaqkDemoPlayerSession();
+    if (isDemoSession) {
+      isRevokedRef.current = false;
+      clearDeviceCredential('1996', tableNumber);
     }
     const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || (isDemoSession ? '1996' : '');
-    if (!isDemoSession && isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) {
+    if (isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) {
       setLoading(false);
       return;
     }
@@ -578,7 +593,7 @@ function PlayerTable() {
   // Pair this tablet silently when the browser already holds a staff session for this room.
   // Never override an explicit `?pair=` redemption flow (valid or failed).
   useEffect(() => {
-    if (!router.isReady || isClubJaqkDemoBrowserSession() || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
+    if (!router.isReady || isJaqkDemoPlayerSession() || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
     if (isRevokedRef.current || getDeviceCredential(effectiveVenueId, tableNumber)) return undefined;
     const epoch = pairingEpoch.current;
     const staffSess = getStaffSession();
@@ -752,7 +767,7 @@ function PlayerTable() {
                 if (disposed) return;
                 const evt = String(payload?.event_type || payload?.reason || '');
                 if (evt === 'device_revoked') {
-                  if (isClubJaqkDemoBrowserSession()) return;
+                  if (isJaqkDemoPlayerSession()) return;
                   const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
                   if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
                   wipeLocalPlayerStateRef.current?.({
@@ -974,7 +989,7 @@ function PlayerTable() {
           });
         },
       });
-      const demoStaffHdr = isClubJaqkDemoBrowserSession() ? getStaffSession() : '';
+      const demoStaffHdr = isJaqkDemoPlayerSession() ? getStaffSession() : '';
       const res = await guardedFetch('/api/commander/services/request', {
         method: 'POST',
         headers: {
