@@ -16,6 +16,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+const OVERDUE_START_MS = 3 * 60 * 60 * 1000;
 export const LIVE_CLOCK_ACTIVE_STATUSES = Object.freeze([
   'final_table',
   'running',
@@ -160,7 +161,8 @@ export default async function handler(req, res) {
       };
       const [{ data: tournaments, error: tErr }, { data: schedule, error: scheduleErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
         roomEvents().in('status', LIVE_CLOCK_ACTIVE_STATUSES).order('scheduled_start', { ascending: true }),
-        roomEvents().eq('status', 'scheduled').gte('scheduled_start', new Date().toISOString())
+        // An event past its start time stays up, holding at 0:00, until staff start it.
+        roomEvents().eq('status', 'scheduled').gte('scheduled_start', new Date(Date.now() - OVERDUE_START_MS).toISOString())
           .order('scheduled_start', { ascending: true }).limit(6),
         getSupabase()
           .from('poker_venues')

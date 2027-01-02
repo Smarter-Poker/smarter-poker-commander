@@ -8,7 +8,7 @@ import {
   cleanClockTournamentTypes, clockSampleFacts, normalizeClockDisplayOptions, normalizeClockLayout, recordClockLayoutHistory, restoreClockLayoutVersion,
 } from '../../src/lib/commander/clockLayout';
 import {
-  CLOCK_SCREEN_PRECEDENCE, addClockScreen, applyClockScreenView, clockScreenForMoment, clockScreenKindLayout, clockScreenList, clockScreenView,
+  addClockScreen, applyClockScreenView, clockScreenKindLayout, clockScreenList, clockScreenView,
   deleteClockScreen, duplicateClockScreen, hasClockScreens, moveClockScreen, resolveClockScreen, updateClockScreen,
 } from '../../src/lib/commander/clockScreens';
 import { clockTournamentTypeIds, pickClockPresetForType } from '../../src/lib/commander/clockPresetTypes';
@@ -32,7 +32,6 @@ describe('Screens model and stored shape', () => {
   it('lists the eight built-in kinds and six triggers in Title Case', () => {
     expect(CLOCK_SCREEN_KINDS.map(kind => kind.label)).toEqual(['Main Clock', 'Pre-Start Countdown', 'Break', 'Final Table', 'Payouts', 'Seating', 'Upcoming Schedule', 'Custom']);
     expect(CLOCK_SCREEN_TRIGGERS.map(trigger => trigger.label)).toEqual(['Always In Rotation', 'Before Start', 'On Break', 'Final Table', 'In The Money', 'Manual']);
-    expect(CLOCK_SCREEN_PRECEDENCE).toEqual(['before_start', 'on_break', 'final_table', 'in_money', 'rotation']);
   });
 
   it('stores a validated list: Main Clock kept once, defaults filled, unknown values and screens dropped', () => {
@@ -170,7 +169,7 @@ describe('Editing screens', () => {
   });
 });
 
-describe('Switching between screens', () => {
+describe('Which screen a clock shows', () => {
   const preset = () => {
     let options = {};
     for (const kind of ['pre_start', 'break', 'final_table', 'payouts']) options = addClockScreen(options, kind).displayOptions;
@@ -182,57 +181,13 @@ describe('Switching between screens', () => {
     return { options, ids };
   };
 
-  it('picks by explicit precedence: before start, break, final table, in the money, rotation, then the Main Clock', () => {
+  it('always shows the Main Clock: no saved trigger or rotation moves it (owner rule, 2027-01-02)', () => {
     const { options, ids } = preset();
-    const pick = facts => resolveClockScreen(options, facts).screen.id;
-    expect(pick({ beforeStart: true, onBreak: true })).toBe(ids.pre_start);
-    expect(pick({ onBreak: true, atFinalTable: true, placesPaid: 9, playersRemaining: 5 })).toBe(ids.break);
-    expect(pick({ atFinalTable: true, placesPaid: 9, playersRemaining: 5 })).toBe(ids.final_table);
-    expect(pick({ finalTable: true })).toBe(ids.final_table);
-    expect(pick({ placesPaid: 9, playersRemaining: 9 })).toBe(ids.custom);
-    expect(pick({ placesPaid: 9, playersRemaining: 10 })).toBe('main');
-    expect(resolveClockScreen(options, {}).source).toBe('trigger');
-    // Without any matching screen the Main Clock shows.
-    const bare = deleteClockScreen(options, ids.break);
-    expect(resolveClockScreen(bare, { onBreak: true }, { nowMs: 0 }).screen.id).toBe('main');
-  });
-
-  it('takes turns in the rotation by each screen\'s seconds, on the wall clock', () => {
-    const { options, ids } = preset();
-    const at = seconds => resolveClockScreen(options, {}, { nowMs: seconds * 1000 }).screen.id;
-    expect([0, 29, 30, 39, 40, 69].map(at)).toEqual(['main', 'main', ids.payouts, ids.payouts, 'main', 'main']);
-    // Every TV on the same second shows the same screen.
-    expect(at(1_765_600_000)).toBe(at(1_765_600_000));
-  });
-
-  it('shows a manual screen only when forced, and returns to automatic', () => {
-    let { options, ids } = preset();
-    options = updateClockScreen(options, ids.payouts, { trigger: 'manual' });
-    expect(resolveClockScreen(options, {}, { nowMs: 35_000 }).screen.id).toBe('main');
-    expect(resolveClockScreen(options, { onBreak: true }, { forcedId: ids.payouts })).toMatchObject({ source: 'forced', screen: { id: ids.payouts } });
-    expect(resolveClockScreen(options, { onBreak: true }, { forcedId: null }).screen.id).toBe(ids.break);
-    // A forced screen the preset no longer has is ignored.
-    expect(resolveClockScreen(options, { onBreak: true }, { forcedId: 'gone' }).screen.id).toBe(ids.break);
-  });
-
-  it('previews the screen each sample moment would show', () => {
-    const { options, ids } = preset();
-    expect(clockScreenForMoment(options, clockSampleFacts('before_start')).id).toBe(ids.pre_start);
-    expect(clockScreenForMoment(options, clockSampleFacts('break')).id).toBe(ids.break);
-    expect(clockScreenForMoment(options, clockSampleFacts('final_table')).id).toBe(ids.final_table);
-    expect(clockScreenForMoment(options, clockSampleFacts('level')).id).toBe('main');
-  });
-
-  it('switches screens through a rehearsal of the sample event by the same rules', () => {
-    const { options, ids } = preset();
-    const at = id => {
-      const state = simulateRehearsal(REHEARSAL_MOMENTS.find(m => m.id === id).at);
-      return resolveClockScreen(options, rehearsalBoardProps(state, options, 0).facts, { nowMs: 0 }).screen.id;
-    };
-    expect(at('start')).toBe('main');
-    expect(at('break')).toBe(ids.break);
-    expect(at('in_money')).toBe(ids.custom);
-    expect(at('final_table')).toBe(ids.final_table);
+    expect(resolveClockScreen(options).id).toBe('main');
+    expect(resolveClockScreen({}).id).toBe('main');
+    // Another screen shows only when a TV is set to it, and only while the preset has it.
+    expect(resolveClockScreen(options, ids.payouts).id).toBe(ids.payouts);
+    expect(resolveClockScreen(options, 'gone').id).toBe('main');
   });
 
   it('reads the moments from the live feed facts', () => {

@@ -4,12 +4,11 @@
  * A paired TV can carry its own clock choice in its device settings
  * (`commander_table_displays.config.clock_view`, jsonb, no migration):
  *   { preset_id?: uuid, screen_id?: screen id, portrait?: 'always' | 'never' }
- * Absent keys mean: the event's preset by the usual order, the screen the
- * preset's own triggers pick, and the portrait screen when the TV is mounted
- * portrait. Precedence for the preset: this TV's choice, then the existing
- * order (event preset, room schedule, tournament type, room default, built-in).
- * For the screen: a screen staff forced from the clock controls, then this
- * TV's screen, then the preset's triggers.
+ * Absent keys mean: the event's preset by the usual order, the Main Clock, and
+ * the portrait screen when the TV is mounted portrait. Precedence for the
+ * preset: this TV's choice, then the existing order (event preset, room
+ * schedule, tournament type, room default, built-in). The screen is this TV's
+ * own choice, else the Main Clock; no clock changes screen by itself.
  *
  * Every screen of a preset also has a Portrait version for 9:16 TVs. Unless
  * the room edits it, it is generated from the landscape layout: the timer
@@ -22,7 +21,7 @@
 import {
   CLOCK_SCREEN_MAIN_ID, cleanClockPortraits, clockTile, clockTileWeight, effectiveClockLayout, normalizeClockLayout,
 } from './clockLayout';
-import { clockScreenList, clockScreenView, resolveClockScreen } from './clockScreens';
+import { clockScreenList, clockScreenView } from './clockScreens';
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const SCREEN_ID = /^[a-z0-9_-]{1,24}$/;
@@ -44,19 +43,6 @@ export function cleanTvClockView(raw) {
 
 /** This TV's choice from its device settings (null for a preview, a staff screen or an unpaired TV). */
 export const tvClockView = deviceConfig => cleanTvClockView(deviceConfig?.config?.clock_view);
-
-/**
- * The screen a TV shows: staff forcing first, then this TV's own screen when
- * the preset has it, then the preset's triggers. Same result shape as
- * resolveClockScreen, with source 'tv' for this TV's own choice.
- */
-export function resolveTvClockScreen(displayOptions, facts, { forcedId = null, tvScreenId = null, nowMs = null } = {}) {
-  if (!forcedId && tvScreenId) {
-    const own = clockScreenList(displayOptions).find(item => item.id === tvScreenId);
-    if (own) return { screen: own, source: 'tv', trigger: own.trigger };
-  }
-  return resolveClockScreen(displayOptions, facts, { forcedId, nowMs });
-}
 
 /** Does this TV draw the portrait version? `orientation` is the TV's resolved mounting. */
 export function tvClockIsPortrait(view, orientation) {

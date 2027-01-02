@@ -15,11 +15,11 @@ import {
   clockMomentSnapshot, createClockMomentLedger, detectClockMoments, pickClockMoments, setClockMoments, stepClockMoments,
 } from '../../src/lib/commander/clockMoments';
 import {
-  applyClockPortraitView, clockPortraitView, cleanTvClockView, portraitClockLayout, resetClockPortrait, resolveTvClockScreen,
+  applyClockPortraitView, clockPortraitView, cleanTvClockView, portraitClockLayout, resetClockPortrait,
   storedClockPortrait, tvClockIsPortrait,
 } from '../../src/lib/commander/clockTvView';
 import { cleanClockPortraits, isClockGridLayout, normalizeClockPreset } from '../../src/lib/commander/clockLayout';
-import { addClockScreen } from '../../src/lib/commander/clockScreens';
+import { addClockScreen, resolveClockScreen } from '../../src/lib/commander/clockScreens';
 import { clockScreenKindLayout } from '../../src/lib/commander/clockScreens';
 import { gridCellsOverlap } from '../../src/lib/commander/clockGrid';
 import { sanitizeForeignClockPreset } from '../../src/lib/commander/clockPresetSharing';
@@ -163,16 +163,15 @@ describe('per-TV choice', () => {
     { id: 'rail-1', kind: 'custom', name: 'Rail', trigger: 'manual' },
     { id: 'break-1', kind: 'break', name: 'Break', trigger: 'on_break' },
   ] };
-  it('validates the stored choice and orders forced, this TV, then the triggers', () => {
+  it('validates the stored choice and shows the screen this TV is set to, else the Main Clock', () => {
     expect(cleanTvClockView(null)).toBeNull();
     expect(cleanTvClockView({ preset_id: 'not-a-uuid', screen_id: 'Bad Id!', portrait: 'sideways' })).toBeNull();
     expect(cleanTvClockView({ preset_id: '00000000-0000-4000-8000-0000000000AA', screen_id: 'rail-1', portrait: 'always', x: 1 }))
       .toEqual({ preset_id: '00000000-0000-4000-8000-0000000000aa', screen_id: 'rail-1', portrait: 'always' });
-    const options = { screens };
-    expect(resolveTvClockScreen(options, { onBreak: true }, { tvScreenId: 'rail-1' })).toMatchObject({ source: 'tv', screen: { id: 'rail-1' } });
-    expect(resolveTvClockScreen(options, { onBreak: true }, { tvScreenId: 'rail-1', forcedId: 'main' })).toMatchObject({ source: 'forced', screen: { id: 'main' } });
-    // A screen this preset does not have: the preset's own triggers.
-    expect(resolveTvClockScreen(options, { onBreak: true }, { tvScreenId: 'gone' })).toMatchObject({ source: 'trigger', screen: { id: 'break-1' } });
+    // This TV's own screen, else the Main Clock: the preset's triggers never move a clock.
+    expect(resolveClockScreen({ screens }, 'rail-1').id).toBe('rail-1');
+    expect(resolveClockScreen({ screens }, 'gone').id).toBe('main');
+    expect(resolveClockScreen({ screens }).id).toBe('main');
     expect(tvClockIsPortrait(null, 'portrait')).toBe(true);
     expect(tvClockIsPortrait({ portrait: 'never' }, 'portrait')).toBe(false);
     expect(tvClockIsPortrait({ portrait: 'always' }, 'landscape')).toBe(true);

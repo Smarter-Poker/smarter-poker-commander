@@ -115,8 +115,10 @@ describe('P0-22 & P0-02: TV Clock Display (clock-display.js)', () => {
     expect(src).toContain('from_level: currentLevelIdx');
     expect(src).toMatch(/const next = row \? normalizeClockPreset\(row\) : null/);
     expect(src).toContain('setPreset(next)');
-    // P1 Table Captain features: rotation, announcement ticker, QR to public page
-    expect(src).toContain('rotationEnabled');
+    // P1 Table Captain features: announcement ticker, QR to public page
+    // Owner rule, 2027-01-02: the clock page shows only the clock, whatever a saved preset says.
+    expect(src).not.toMatch(/rotationEnabled|screen_cycle|setActiveScreen|Auto-Rotate|mode="(?:payouts|leaders|seating|schedule)"/);
+    expect(src).toContain('clockStartsInSeconds(t, clockState, effectiveNowMs)');
     expect(src).toContain('announce-ticker');
     expect(src).toContain('/commander/tournaments/${id}/public');
     // Phase 5 (2026-12-13): the clock QR opens the phone view.

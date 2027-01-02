@@ -539,7 +539,6 @@ describe('P6-01 & P6-04 Source-Contract, Schema-Manifest, and Spanish i18n Laws'
 
     const clockDisplay = readRepo('pages/commander/tournaments/[id]/clock-display.js');
     for (const deferredMod of [
-      'icm-utils',
       'clockRehearsal',
       'blindSpeechStitcher',
       'announcementVoices',

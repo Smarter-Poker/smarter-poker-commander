@@ -601,15 +601,12 @@ describe('6. P4-08: Monolith Dynamic-Split Wave on TD Clock, TV Clock Display, a
 
     const secondaryClockHtml = renderToStaticMarkup(
       React.createElement(ClockDisplaySecondaryViews, {
-        mode: 'leaders',
-        chipLeaders: [{ name: 'Jordan Lee', chips: 245000 }],
-        avgStack: 120000,
-        playersIn: 18,
-        formatChipCount: (n) => Number(n || 0).toLocaleString(),
+        handTimerSeconds: 45,
+        onDismissHandTimer: vi.fn(),
       })
     );
-    expect(secondaryClockHtml).toContain('Top Chip Leaders');
-    expect(secondaryClockHtml).toContain('Jordan Lee');
+    expect(secondaryClockHtml).toContain('PLAYER ON THE CLOCK');
+    expect(secondaryClockHtml).toContain('45');
 
     const kioskTicketHtml = renderToStaticMarkup(
       React.createElement(KioskSecondaryFlowPanels, {

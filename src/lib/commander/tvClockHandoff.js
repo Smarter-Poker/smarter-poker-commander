@@ -23,13 +23,10 @@ export function clockOnBreak(data, currentRow) {
     || data?.clock?.current_blinds?.is_break || currentRow?.is_break);
 }
 
+/** Minutes and seconds to a start time, as the tournament clock shows them (2:47:22 is 167:22); holds at 0:00. */
 export function formatCountdown(targetIso, nowMs) {
-  if (!targetIso || !nowMs) return '--:--:--';
-  const targetMs = Date.parse(targetIso);
-  if (!Number.isFinite(targetMs)) return '--:--:--';
-  const diffSec = Math.max(0, Math.ceil((targetMs - nowMs) / 1000));
-  const h = Math.floor(diffSec / 3600);
-  const m = Math.floor((diffSec % 3600) / 60);
-  const s = diffSec % 60;
-  return [h, m, s].map(part => String(part).padStart(2, '0')).join(':');
+  const targetMs = Date.parse(targetIso || '');
+  if (!nowMs || !Number.isFinite(targetMs)) return '--:--';
+  const left = Math.max(0, Math.ceil((targetMs - nowMs) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
 }

@@ -383,22 +383,17 @@ test('changing the assigned preset in place updates an already open staff clock'
   await expect(countdown).toHaveCSS('color','rgb(255, 255, 255)');
 });
 
-test('turning off preset rotation returns an already rotating screen to the clock', async ({page,context,baseURL}) => {
+test('a preset with the old page rotation switched on still shows only the clock', async ({page,context,baseURL}) => {
   const {state} = await screens(context, baseURL);
   state.cycle = true;
   await page.clock.install();
   await page.goto('/commander/tournaments/' + a + '/clock-display');
   const countdown = page.getByRole('timer', {name:'Tournament Countdown'});
-  await expect(countdown).toHaveCSS('color','rgb(16, 84, 174)');
-  await page.clock.runFor(5100);
-  await expect(countdown).toHaveCount(0);
-  state.presetId = 'silver';
-  state.presetColor = '#FFFFFF';
-  state.cycle = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await expect(countdown).toHaveCSS('color','rgb(255, 255, 255)');
-  await page.clock.runFor(5100);
   await expect(countdown).toBeVisible();
+  for (let i = 0; i < 6; i++) {
+    await page.clock.runFor(5100);
+    await expect(countdown).toBeVisible();
+  }
 });
 
 test('a cold paired clock automatically recovers after the clock feed returns', async ({page,context,baseURL}) => {
