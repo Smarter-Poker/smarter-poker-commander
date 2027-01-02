@@ -196,11 +196,13 @@ export async function checkClubJaqk24x7FloorFreshness(
       && !Array.isArray(venueSettings.desk_customization)
         ? venueSettings.desk_customization
         : {};
-    const lastDailyResetCtDate =
+    const rawResetDate =
       typeof desk.last_daily_factory_reset_ct_date === 'string'
         ? desk.last_daily_factory_reset_ct_date.trim()
         : null;
-    if (lastDailyResetCtDate && lastDailyResetCtDate !== todayCt) {
+    const lastDailyResetCtDate =
+      rawResetDate && /^\d{4}-\d{2}-\d{2}$/.test(rawResetDate) ? rawResetDate : null;
+    if (!lastDailyResetCtDate || lastDailyResetCtDate !== todayCt) {
       return { fresh: false, reason: 'daily_factory_reset_due' };
     }
     const effectiveResetDate = lastDailyResetCtDate || todayCt;
@@ -1966,7 +1968,7 @@ async function syncClubJaqkChurnCompsActivityStreamingAndReports(
           venue_id: JAQK_VENUE_ID,
           player_name: formatPlayerFullName(memberPool[idx + 2], `Seated Member ${idx + 1}`),
           game_type: idx % 2 === 0 ? 'NLH' : 'PLO',
-          stakes: idx % 2 === 0 ? '1/3' : '2/5',
+          stakes: idx % 2 === 0 ? '1/2' : '1/2/5',
           position: 1,
           status: 'seated',
           signup_method: idx % 2 === 0 ? 'kiosk' : 'app',

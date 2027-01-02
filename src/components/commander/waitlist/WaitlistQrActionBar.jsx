@@ -17,6 +17,10 @@ import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import {
+  canShowClubJaqkScanSimulator,
+  dispatchSimulatedHardwareCardScan,
+} from '../../../lib/commander/clubJaqkDemoScanSimulator';
+import {
   evaluateMemberScanAlerts,
   playScanTone,
   recordScanTelemetry,
@@ -121,7 +125,24 @@ export default function WaitlistQrActionBar({
     };
   }, [venueId]);
 
-  if (!scannedMember && !errorMsg && !busy) return null;
+  if (!scannedMember && !errorMsg && !busy) {
+    if (!canShowClubJaqkScanSimulator()) return null;
+    return (
+      <div className="px-4 py-1.5 flex justify-end">
+        <SatinButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          data-testid="jaqk-waitlist-desk-simulate-scan-btn"
+          onClick={() => dispatchSimulatedHardwareCardScan()}
+          className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
+        >
+          <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Sample Card Scan</span>
+        </SatinButton>
+      </div>
+    );
+  }
 
   const fullName = scannedMember
     ? `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member'

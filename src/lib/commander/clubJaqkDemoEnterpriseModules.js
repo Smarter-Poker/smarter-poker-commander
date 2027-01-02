@@ -2064,58 +2064,63 @@ async function syncTokeSettlementsBlindCountsAndCtrFiling(
     }
   }
 
-  // 3. commander_ctr_filings (1 filed + 1 unfiled non-PII Title 31 CTR threshold records)
+  // 3. commander_ctr_filings (only seed when venue_id = 1996 has < 2 CTR rows; never delete CTR filings!)
   const existingCtrs = Array.isArray(existingCtrRaw) ? existingCtrRaw : [];
-  const hasCanonicalCtr = existingCtrs.some((c) => String(c.player_key) === 'member:jaqk-vip-01');
-  if (!hasCanonicalCtr) {
-    const vipMember = memberPool[0] || null;
-    // Note: `commander_ctr_filings.due_date` is `GENERATED ALWAYS AS (business_date + 15) STORED` in PostgreSQL;
-    // never pass `due_date` on INSERT/UPDATE.
-    const ctrPayload = {
-      venue_id: JAQK_ENTERPRISE_VENUE_ID,
-      business_date: todayChicago,
-      player_key: 'member:jaqk-vip-01',
-      player_name: formatMemberFullName(vipMember, 0),
-      total_cash_in: 12500,
-      total_cash_out: 4200,
-      filed_at: nowIso,
-      filed_by: String(processedByStaffId || 'staff:jaqk-cage'),
-      filed_by_name: JAQK_DEMO_DISPLAY_NAME,
-      bsa_id: 'BSA-1996-20270101-01',
-      notes: 'Verified Cage Title 31 Threshold Filing',
-      updated_at: nowIso,
-    };
-    const { error: ctrInsErr } = await supabaseAdmin
-      .from('commander_ctr_filings')
-      .insert(ctrPayload);
-    if (ctrInsErr) {
-      console.warn('[clubJaqkEnterprise] ctr_filings insert warning:', ctrInsErr.message || ctrInsErr);
+  if (existingCtrs.length < 2) {
+    const hasCanonicalCtr = existingCtrs.some((c) => String(c.player_key) === 'member:jaqk-vip-01');
+    let insertedCount = 0;
+    if (!hasCanonicalCtr && existingCtrs.length + insertedCount < 2) {
+      const vipMember = memberPool[0] || null;
+      // Note: `commander_ctr_filings.due_date` is `GENERATED ALWAYS AS (business_date + 15) STORED` in PostgreSQL;
+      // never pass `due_date` on INSERT/UPDATE.
+      const ctrPayload = {
+        venue_id: JAQK_ENTERPRISE_VENUE_ID,
+        business_date: todayChicago,
+        player_key: 'member:jaqk-vip-01',
+        player_name: formatMemberFullName(vipMember, 0),
+        total_cash_in: 12500,
+        total_cash_out: 4200,
+        filed_at: nowIso,
+        filed_by: String(processedByStaffId || 'staff:jaqk-cage'),
+        filed_by_name: JAQK_DEMO_DISPLAY_NAME,
+        bsa_id: 'BSA-1996-20270101-01',
+        notes: 'Verified Cage Title 31 Threshold Filing',
+        updated_at: nowIso,
+      };
+      const { error: ctrInsErr } = await supabaseAdmin
+        .from('commander_ctr_filings')
+        .insert(ctrPayload);
+      if (ctrInsErr) {
+        console.warn('[clubJaqkEnterprise] ctr_filings insert warning:', ctrInsErr.message || ctrInsErr);
+      } else {
+        insertedCount += 1;
+      }
     }
-  }
-  const hasUnfiledCtr = existingCtrs.some((c) => String(c.player_key) === 'member:jaqk-vip-02');
-  if (!hasUnfiledCtr) {
-    const vipMember2 = memberPool[1] || memberPool[0] || null;
-    // NEVER include `due_date` (`GENERATED ALWAYS AS (business_date + 15) STORED`) and keep
-    // `filed_at: null, bsa_id: null` (`commander_ctr_filings_filed_has_bsa`).
-    const unfiledCtrPayload = {
-      venue_id: JAQK_ENTERPRISE_VENUE_ID,
-      business_date: todayChicago,
-      player_key: 'member:jaqk-vip-02',
-      player_name: formatMemberFullName(vipMember2, 1),
-      total_cash_in: 11800,
-      total_cash_out: 0,
-      filed_at: null,
-      filed_by: null,
-      filed_by_name: null,
-      bsa_id: null,
-      notes: 'Pending Cage Supervisor FinCEN CTR Verification ($11,800 Aggregate Cash-In)',
-      updated_at: nowIso,
-    };
-    const { error: unfiledCtrErr } = await supabaseAdmin
-      .from('commander_ctr_filings')
-      .insert(unfiledCtrPayload);
-    if (unfiledCtrErr) {
-      console.warn('[clubJaqkEnterprise] unfiled ctr_filings insert warning:', unfiledCtrErr.message || unfiledCtrErr);
+    const hasUnfiledCtr = existingCtrs.some((c) => String(c.player_key) === 'member:jaqk-vip-02');
+    if (!hasUnfiledCtr && existingCtrs.length + insertedCount < 2) {
+      const vipMember2 = memberPool[1] || memberPool[0] || null;
+      // NEVER include `due_date` (`GENERATED ALWAYS AS (business_date + 15) STORED`) and keep
+      // `filed_at: null, bsa_id: null` (`commander_ctr_filings_filed_has_bsa`).
+      const unfiledCtrPayload = {
+        venue_id: JAQK_ENTERPRISE_VENUE_ID,
+        business_date: todayChicago,
+        player_key: 'member:jaqk-vip-02',
+        player_name: formatMemberFullName(vipMember2, 1),
+        total_cash_in: 11800,
+        total_cash_out: 0,
+        filed_at: null,
+        filed_by: null,
+        filed_by_name: null,
+        bsa_id: null,
+        notes: 'Pending Cage Supervisor FinCEN CTR Verification ($11,800 Aggregate Cash-In)',
+        updated_at: nowIso,
+      };
+      const { error: unfiledCtrErr } = await supabaseAdmin
+        .from('commander_ctr_filings')
+        .insert(unfiledCtrPayload);
+      if (unfiledCtrErr) {
+        console.warn('[clubJaqkEnterprise] unfiled ctr_filings insert warning:', unfiledCtrErr.message || unfiledCtrErr);
+      }
     }
   }
 }
@@ -2330,3 +2335,5 @@ export async function syncClubJaqkEnterpriseModules(
     }),
   ]);
 }
+
+export const ensureClubJaqkEnterpriseModules = syncClubJaqkEnterpriseModules;

@@ -268,6 +268,149 @@ export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsS
   return null;
 }
 
+function computeBuyinsForStakes(stakes, shortCode) {
+  const clean = String(stakes || '').replace(/\$/g, '').trim();
+  if (clean === '1/2') return { min_buyin: 100, max_buyin: 300 };
+  if (clean === '1/3') return { min_buyin: 100, max_buyin: 500 };
+  if (clean === '2/2') return { min_buyin: 200, max_buyin: 1000 };
+  if (clean === '1/2/5') return { min_buyin: 200, max_buyin: 1000 };
+  if (clean === '2/5') return { min_buyin: 300, max_buyin: 1500 };
+  if (clean === '2/5/10') return { min_buyin: 500, max_buyin: 2500 };
+  if (clean === '5/10') return shortCode === 'MIX'
+    ? { min_buyin: 500, max_buyin: 3000 }
+    : { min_buyin: 1000, max_buyin: 5000 };
+  const nums = clean
+    .split('/')
+    .map((p) => Number(p.replace(/[^0-9.]/g, '')))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const bb = nums.length > 0 ? nums[nums.length - 1] : 2;
+  return {
+    min_buyin: Math.max(40, Math.round(bb * 50)),
+    max_buyin: Math.max(200, Math.round(bb * 200)),
+  };
+}
+
+function resolveVariantMeta(rawVariant) {
+  const norm = String(rawVariant || '').trim().toUpperCase();
+  if (!norm || norm === 'NLH' || norm === 'NLHE' || norm === 'HOLDEM' || norm === "HOLD'EM") {
+    return { short_code: 'NLH', baseName: 'No Limit Holdem', max_players: 9 };
+  }
+  if (norm === 'PLO' || norm === 'OMAHA') {
+    return { short_code: 'PLO', baseName: 'Pot Limit Omaha', max_players: 9 };
+  }
+  if (norm === 'PLO5' || norm === '5-CARD PLO') {
+    return { short_code: 'PLO5', baseName: 'Five Card PLO', max_players: 8 };
+  }
+  if (norm === 'BIG O' || norm === 'BIGO' || norm === 'BIG_O') {
+    return { short_code: 'BIGO', baseName: 'Big O', max_players: 8 };
+  }
+  if (norm === 'MIX' || norm === 'MIXED' || norm === 'HORSE') {
+    return { short_code: 'MIX', baseName: 'Mixed Game', max_players: 8 };
+  }
+  if (norm === 'LHE' || norm === 'LIMIT') {
+    return { short_code: 'LHE', baseName: 'Limit Holdem', max_players: 9 };
+  }
+  const cleanCode = norm.replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'NLH';
+  return { short_code: cleanCode, baseName: norm.slice(0, 40), max_players: 9 };
+}
+
+export function parseTestedStakesSummaryToGameTypes(stakesSummary, venueId) {
+  const fallbackTokens = ['1/2 NLH', '2/5 NLH', '2/2 PLO'];
+  const rawTokens = typeof stakesSummary === 'string' && stakesSummary.trim()
+    ? stakesSummary.split(/\s*(?:\+|,|;|\||&)\s*/).map((t) => t.trim()).filter(Boolean)
+    : [];
+
+  const parseTokens = (tokens) => {
+    const parsed = [];
+    const seen = new Set();
+    for (const tok of tokens) {
+      const mLeadStakes = tok.match(/^\$?(\d+(?:\s*\/\s*\$?\d+)+)\s+([A-Za-z][A-Za-z0-9 _'-]*)$/);
+      const mLeadGame = !mLeadStakes
+        ? tok.match(/^([A-Za-z][A-Za-z0-9 _'-]*?)\s+\$?(\d+(?:\s*\/\s*\$?\d+)+)$/)
+        : null;
+      if (!mLeadStakes && !mLeadGame) continue;
+      const rawStakes = mLeadStakes ? mLeadStakes[1] : mLeadGame[2];
+      const rawGame = mLeadStakes ? mLeadStakes[2] : mLeadGame[1];
+      const cleanStakes = rawStakes.replace(/\$/g, '').replace(/\s+/g, '').slice(0, 40);
+      if (!cleanStakes) continue;
+      const meta = resolveVariantMeta(rawGame);
+      const dedupeKey = `${meta.short_code}:${cleanStakes}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const buyins = computeBuyinsForStakes(cleanStakes, meta.short_code);
+      parsed.push({
+        venue_id: venueId,
+        name: `${meta.baseName} ${cleanStakes}`.slice(0, 80),
+        short_code: meta.short_code,
+        stakes: cleanStakes,
+        min_buyin: buyins.min_buyin,
+        max_buyin: buyins.max_buyin,
+        max_players: meta.max_players,
+        is_active: true,
+        sort_order: parsed.length + 1,
+      });
+    }
+    return parsed;
+  };
+
+  const customRows = parseTokens(rawTokens);
+  return customRows.length > 0 ? customRows : parseTokens(fallbackTokens);
+}
+
+export function buildBaselineTestedTournamentTemplates(venueId) {
+  const mkBlindStructure = (durationMins) => [
+    { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration_minutes: durationMins },
+    { level: 2, small_blind: 200, big_blind: 300, ante: 300, duration_minutes: durationMins },
+    { level: 3, small_blind: 200, big_blind: 400, ante: 400, duration_minutes: durationMins },
+    { level: 4, small_blind: 300, big_blind: 600, ante: 600, duration_minutes: durationMins },
+    { level: 5, small_blind: 400, big_blind: 800, ante: 800, duration_minutes: durationMins },
+    { level: 6, small_blind: 500, big_blind: 1000, ante: 1000, duration_minutes: durationMins },
+    { level: 7, small_blind: 600, big_blind: 1200, ante: 1200, duration_minutes: durationMins },
+    { level: 8, small_blind: 800, big_blind: 1600, ante: 1600, duration_minutes: durationMins },
+    { level: 9, small_blind: 1000, big_blind: 2000, ante: 2000, duration_minutes: durationMins },
+    { level: 10, small_blind: 1500, big_blind: 3000, ante: 3000, duration_minutes: durationMins },
+    { level: 11, small_blind: 2000, big_blind: 4000, ante: 4000, duration_minutes: durationMins },
+    { level: 12, small_blind: 3000, big_blind: 6000, ante: 6000, duration_minutes: durationMins },
+  ];
+  const payoutLadder = [
+    { place: 1, percentage: 40 },
+    { place: 2, percentage: 25 },
+    { place: 3, percentage: 17 },
+    { place: 4, percentage: 11 },
+    { place: 5, percentage: 7 },
+  ];
+  return [
+    {
+      venue_id: venueId,
+      name: 'Daily Deepstack NLH',
+      tournament_type: 'deepstack',
+      buyin_amount: 150,
+      buyin_fee: 25,
+      starting_chips: 25000,
+      late_registration_levels: 6,
+      allows_rebuys: true,
+      allows_addon: false,
+      blind_structure: mkBlindStructure(20),
+      payout_structure: payoutLadder,
+      settings: { variant: 'nlh', seeded_from_tested_handoff: true },
+    },
+    {
+      venue_id: venueId,
+      name: 'Nightly Bounty Turbo',
+      tournament_type: 'bounty',
+      buyin_amount: 120,
+      buyin_fee: 20,
+      starting_chips: 20000,
+      late_registration_levels: 6,
+      allows_rebuys: true,
+      allows_addon: false,
+      blind_structure: mkBlindStructure(15),
+      payout_structure: payoutLadder,
+      settings: { variant: 'nlh', bounty_amount: 50, seeded_from_tested_handoff: true },
+    },
+  ];
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -1185,19 +1328,34 @@ export default async function handler(req, res) {
               .select('id', { count: 'exact', head: true })
               .eq('venue_id', venueId);
             if (!existingGtErr && !existingGtCount) {
+              const parsedGameTypes = parseTestedStakesSummaryToGameTypes(cleanStakesSummary, venueId);
               const { error: gtInsErr } = await getSupabase()
                 .from('commander_game_types')
-                .insert([
-                  { venue_id: venueId, name: 'No Limit Holdem', short_code: 'NLH', stakes: '1/2', min_buyin: 100, max_buyin: 300, max_players: 9, is_active: true, sort_order: 1 },
-                  { venue_id: venueId, name: 'No Limit Holdem Feature', short_code: 'NLH', stakes: '2/5', min_buyin: 300, max_buyin: 1500, max_players: 9, is_active: true, sort_order: 2 },
-                  { venue_id: venueId, name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '2/2', min_buyin: 200, max_buyin: 1000, max_players: 9, is_active: true, sort_order: 3 },
-                ]);
+                .insert(parsedGameTypes);
               if (gtInsErr) {
                 console.warn('[create-subscription] default game_types seed warning:', gtInsErr.message || gtInsErr);
               }
             }
           } catch (e) {
             console.warn('[create-subscription] default game_types seed skipped:', e?.message || e);
+          }
+
+          try {
+            const { count: existingTtCount, error: existingTtErr } = await getSupabase()
+              .from('commander_tournament_templates')
+              .select('id', { count: 'exact', head: true })
+              .eq('venue_id', venueId);
+            if (!existingTtErr && !existingTtCount) {
+              const baselineTemplates = buildBaselineTestedTournamentTemplates(venueId);
+              const { error: ttInsErr } = await getSupabase()
+                .from('commander_tournament_templates')
+                .insert(baselineTemplates);
+              if (ttInsErr) {
+                console.warn('[create-subscription] baseline tournament_templates seed warning:', ttInsErr.message || ttInsErr);
+              }
+            }
+          } catch (e) {
+            console.warn('[create-subscription] baseline tournament_templates seed skipped:', e?.message || e);
           }
         }
       }

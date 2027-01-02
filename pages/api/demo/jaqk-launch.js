@@ -27,6 +27,8 @@ import {
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   getClubJaqkCentralDateKey,
+  readClubJaqkResetMetadata,
+  registerClubJaqkWarmCacheInvalidator,
   resolveJaqkDemoSurfaceKey,
   recordJaqkOutreachDemoEngagement,
   checkClubJaqk24x7FloorFreshness,
@@ -41,9 +43,13 @@ const JAQK_LAUNCH_WARM_TTL_MS = 60 * 1000;
 let _adminSupabase = null;
 let _warmLaunchSnapshot = { at: 0, ensured: null, floor: null };
 
-export function _resetJaqkLaunchWarmCacheForTests() {
+export function invalidateJaqkLaunchWarmCache() {
   _warmLaunchSnapshot = { at: 0, ensured: null, floor: null };
 }
+
+export const _resetJaqkLaunchWarmCacheForTests = invalidateJaqkLaunchWarmCache;
+
+registerClubJaqkWarmCacheInvalidator(invalidateJaqkLaunchWarmCache);
 
 function canUseWarmLaunchCache() {
   return process.env.NODE_ENV !== 'test' && !process.env.VITEST;
@@ -153,13 +159,29 @@ export default async function handler(req, res) {
       || req.body?.forceRefresh === true
       || req.body?.fullFactoryReset === true,
     );
-    const useWarm =
+    const warmCandidate = Boolean(
       !forceFactoryReset
       && canUseWarmLaunchCache()
       && _warmLaunchSnapshot.floor
       && _warmLaunchSnapshot.floor.lastDailyResetCtDate === todayCt
       && _warmLaunchSnapshot.ensured?.user?.id
-      && nowMs - _warmLaunchSnapshot.at < JAQK_LAUNCH_WARM_TTL_MS;
+      && nowMs - _warmLaunchSnapshot.at < JAQK_LAUNCH_WARM_TTL_MS,
+    );
+    let useWarm = false;
+    if (warmCandidate) {
+      const liveMeta = await readClubJaqkResetMetadata(adminSupabase, {
+        now: new Date(nowMs),
+      });
+      if (
+        !liveMeta.needsDailyReset
+        && liveMeta.lastDailyResetCtDate === todayCt
+        && Number(_warmLaunchSnapshot.floor.resetEpoch) === Number(liveMeta.resetEpoch)
+      ) {
+        useWarm = true;
+      } else {
+        invalidateJaqkLaunchWarmCache();
+      }
+    }
 
     let ensured = useWarm ? _warmLaunchSnapshot.ensured : null;
     let floor = useWarm ? _warmLaunchSnapshot.floor : null;

@@ -874,8 +874,8 @@ describe('5. Dynamically Lazy-Loaded Split-Screen Live Lobby TV Drawer & Popover
     render(React.createElement(ClubJaqkDemoSandboxBar));
 
     // Verify "Resets Daily 12 AM CT" indicator is present in sandbox bar
-    expect(await screen.findByTestId('jaqk-daily-reset-indicator')).toBeTruthy();
-    expect(screen.getByTestId('jaqk-daily-reset-indicator').textContent).toBe('Resets Daily 12 AM CT');
+    expect(await screen.findByTestId('jaqk-daily-reset-pill')).toBeTruthy();
+    expect(screen.getByTestId('jaqk-daily-reset-pill').textContent).toBe('Resets Daily 12 AM CT');
 
     // Open GM Tour first, then click Live TV Split -> GM Tour closes automatically
     fireEvent.click(screen.getByTestId('jaqk-gm-tour-toggle'));

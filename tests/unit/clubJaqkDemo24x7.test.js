@@ -417,6 +417,10 @@ describe('3. ensureClubJaqkDemoAccount & 24/7 Autonomous Floor Heartbeat', () =>
 
   it('maintains 6 cash games, 16 demo waitlist entries, and ticks/rolls over 3-state live tournaments 24/7', async () => {
     const baseNow = new Date('2026-12-30T18:00:00.000Z');
+    harness.db.tables.commander_venue_settings[0].desk_customization = {
+      last_daily_factory_reset_ct_date: '2026-12-30',
+      jaqk_reset_epoch: 1,
+    };
 
     // Seed a stale registration tournament from 3 days ago + an expired >45m called waitlist entry
     harness.db.tables.commander_tournaments.push({
@@ -3578,7 +3582,8 @@ describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 
     expect(tournamentsIndexSrc).not.toContain('lists.in_progress');
     expect(read('src/components/commander/cashier/CashierSecondaryModals.jsx')).toContain('jaqk-sample-card-picker-cashier-search');
     expect(read('src/components/commander/cashier/CashierPlayerLookup.jsx')).toContain('jaqk-sample-card-picker-cashier-lookup');
-    expect(read('pages/commander/members.js')).toContain('jaqk-sample-card-picker-members');
+    expect(read('pages/commander/members.js')).toContain('ClubJaqkAwareScanMemberModal');
+    expect(read('pages/commander/members.js')).not.toContain('jaqk-sample-card-picker-members');
     expect(read('pages/commander/time-clock.js')).toContain('jaqk-sample-badge-picker-pin');
     expect(read('src/lib/commander/escposPrinter.js')).toContain('demoSandboxOn');
     expect(read('src/lib/commander/lanPrintClient.js')).toContain('isClubJaqkDemoBrowserSession');

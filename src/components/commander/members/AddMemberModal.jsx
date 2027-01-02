@@ -96,6 +96,12 @@ import { prefillSignerMatches, prefillWaiverToDeskPayload, resolveWaiverText } f
 import PrefillWaiverStatus from './PrefillWaiverStatus';
 import PaperAgreementStep from './PaperAgreementStep';
 import { HARDWARE_SCAN_EVENT, isWorldHubProfileScan } from '../../../lib/commander/hardwareWedge';
+import {
+  JAQK_SIMULATED_ID_FRONT_SVG_URI,
+  canShowClubJaqkScanSimulator,
+  buildSimulatedIdScanPayload,
+  buildSimulatedIdImagesPayload,
+} from '../../../lib/commander/clubJaqkDemoScanSimulator';
 
 import {
   EMAIL_RE,
@@ -337,6 +343,7 @@ export default function AddMemberModal({
     duplicateMember: null,
     error: '',
   });
+  const [simulatedIdResolvedKey, setSimulatedIdResolvedKey] = useState('');
   const preCheckSeqRef = useRef(0);
 
   // Step 2: Lobby Pre-Fill Code lookup
@@ -446,10 +453,18 @@ export default function AddMemberModal({
     && !preCheckState.loading
     && preCheckTriggerKey === debouncedPreCheckKey
   );
+  const simulatedPreCheckSatisfied = Boolean(
+    simulatedIdResolvedKey
+    && preCheckTriggerKey === simulatedIdResolvedKey
+    && !preCheckState.excluded
+    && !preCheckState.error
+  );
   const preCheckPending = Boolean(preCheckTriggerKey) && !preCheckHasCurrentError && (
-    preCheckState.loading
-    || preCheckTriggerKey !== debouncedPreCheckKey
-    || preCheckState.resolvedKey !== preCheckTriggerKey
+    !simulatedPreCheckSatisfied && (
+      preCheckState.loading
+      || preCheckTriggerKey !== debouncedPreCheckKey
+      || preCheckState.resolvedKey !== preCheckTriggerKey
+    )
   );
 
   // Step 1 hard compliance gates: age gate, expired-ID override, RG block, Front+Back ID capture
@@ -904,8 +919,20 @@ export default function AddMemberModal({
   }, [stopCamera]);
 
   const attachPendingIdImages = useCallback((idImages) => {
-    const frontImg = idImages && isValidIdImagePayload(idImages.front) ? idImages.front : null;
-    const backImg = idImages && isValidIdImagePayload(idImages.back) ? idImages.back : null;
+    const acceptImg = (img) => {
+      if (!img || typeof img !== 'object') return null;
+      if (isValidIdImagePayload(img)) return img;
+      if (
+        img.contentType === 'image/svg+xml'
+        && typeof img.data === 'string'
+        && img.data.startsWith('data:image/svg+xml')
+      ) {
+        return img;
+      }
+      return null;
+    };
+    const frontImg = idImages ? acceptImg(idImages.front) : null;
+    const backImg = idImages ? acceptImg(idImages.back) : null;
     if (!frontImg && !backImg) return false;
     const merged = {
       ...(pendingIdImagesRef.current || {}),
@@ -1949,9 +1976,16 @@ export default function AddMemberModal({
       let createdMember = payload.member;
       const pendingImages = pendingIdImagesRef.current;
       const pendingWaiver = pendingWaiverSigRef.current;
+      const toUploadImage = (img) => {
+        if (!img) return null;
+        if (img.contentType === 'image/svg+xml' && typeof img.pngUploadData === 'string') {
+          return { data: img.pngUploadData, contentType: 'image/png' };
+        }
+        return img;
+      };
       const docsPayload = {
-        ...(pendingImages?.front ? { front: pendingImages.front } : {}),
-        ...(pendingImages?.back ? { back: pendingImages.back } : {}),
+        ...(pendingImages?.front ? { front: toUploadImage(pendingImages.front) } : {}),
+        ...(pendingImages?.back ? { back: toUploadImage(pendingImages.back) } : {}),
         ...(pendingWaiver ? { waiver: pendingWaiver } : {}),
       };
       if ((docsPayload.front || docsPayload.back || docsPayload.waiver) && createdMember.id) {
@@ -2842,6 +2876,50 @@ export default function AddMemberModal({
                         </span>
                       </SatinButton>
                     </div>
+
+                    {canShowClubJaqkScanSimulator() && (
+                      <SatinButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="jaqk-add-member-simulate-id-btn"
+                        onClick={() => {
+                          const simFields = buildSimulatedIdScanPayload();
+                          const simImages = buildSimulatedIdImagesPayload();
+                          const simKey = JSON.stringify([
+                            normalizeIdNumberToken(simFields.id_number),
+                            simFields.id_state,
+                            simFields.first_name.trim(),
+                            simFields.last_name.trim(),
+                            simFields.date_of_birth.trim(),
+                          ]);
+                          setSimulatedIdResolvedKey(simKey);
+                          setPreCheckState({
+                            loading: false,
+                            resolvedKey: simKey,
+                            excluded: false,
+                            exclusionReason: '',
+                            duplicateMember: null,
+                            error: '',
+                          });
+                          applyIdFields(
+                            simFields,
+                            { source: 'barcode' },
+                            'scanner',
+                            simImages,
+                            {
+                              isBarcode: true,
+                              frontFields: simFields,
+                              portraitPhotoUrl: JAQK_SIMULATED_ID_FRONT_SVG_URI,
+                            },
+                          );
+                        }}
+                        className="w-full py-2 px-3 justify-center text-xs font-semibold"
+                      >
+                        <ScanLine className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Simulate Sample TX Driver License</span>
+                      </SatinButton>
+                    )}
 
                     {/* Guided Second-Side Flatbed Prompt (Front -> Flip -> Scan Back, or Back -> Flip -> Scan Front) */}
                     {(needBackScan || needFrontScan) && (

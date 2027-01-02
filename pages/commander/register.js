@@ -250,6 +250,8 @@ function Registration({ router }) {
     }
     if (!lockedTier && prefill.vertical === 'charity' && prefill.hasBlueprintContext) {
       setSelectedTier((prev) => (prev === 'home_game' ? 'charity' : prev));
+    } else if (!lockedTier && (prefill.carrySetup || Number(prefill.tables) > 2)) {
+      setSelectedTier((prev) => (prev === 'home_game' ? 'club' : prev));
     }
 
     if (!prefill.hasClubPrefill && !prefill.hasContactPrefill && !prefill.hasBlueprintContext) return;
@@ -371,8 +373,15 @@ function Registration({ router }) {
 
   // Step 3: Plan & Terms
   const [selectedTier, setSelectedTier] = useState(lockedTier || 'home_game');
+  const userSelectedTierRef = useRef(false);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [agreedToDpa, setAgreedToDpa] = useState(false);
+
+  useEffect(() => {
+    if (!lockedTier && !userSelectedTierRef.current && (carrySetupDetected || Number(clubInfo.tables) > 2)) {
+      setSelectedTier((prev) => (prev === 'home_game' ? 'club' : prev));
+    }
+  }, [lockedTier, carrySetupDetected, clubInfo.tables]);
 
   useEffect(() => {
     if (!paidMembershipsTouched) {
@@ -843,8 +852,9 @@ function Registration({ router }) {
         setError('Please Accept The Operator Data Processing Agreement, TCPA SMS Compliance, And ID Custody Terms');
         return;
       }
-    } else if (!validateStep(3)) {
-      return;
+    } else {
+      if (!validateStep(2)) return;
+      if (!validateStep(3)) return;
     }
 
     setLoading(true);
@@ -937,7 +947,7 @@ function Registration({ router }) {
                 },
               }
             : { paidMembershipsEnabled: false },
-          ...(carrySetupDetected
+          ...((carrySetupDetected || preloadTestedTemplates)
             ? {
                 testedSetupHandoff: {
                   carrySetup: true,
@@ -1230,6 +1240,57 @@ function Registration({ router }) {
                   ? 'First, Set Up Your Login. Next You Will Add Your Home Game Details.'
                   : 'First, Set Up Your Login Credentials. You Can Add Venue Details Next.'}
               </p>
+
+              {!invited && !isHomeGameFlow && (carrySetupDetected || Boolean(clubInfo.name?.trim()) || Boolean(testedStakesSummary?.trim())) && (
+                <div
+                  data-testid="register-step1-handoff-banner"
+                  className="rounded-xl border border-[#1054AE]/70 bg-[#040D18]/85 p-4 space-y-2.5"
+                >
+                  {(clubInfo.name || clubInfo.city || clubInfo.state || clubInfo.tables) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#BDD0E2]">
+                      <span className="font-bold text-[#F2F7FF]">
+                        {clubInfo.name || 'Your Poker Room'}
+                      </span>
+                      <span>
+                        {[
+                          [clubInfo.city, clubInfo.state].filter(Boolean).join(', '),
+                          clubInfo.tables ? `${clubInfo.tables} Tables` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                  <label
+                    htmlFor="reg-step1-preload-tested-setup"
+                    className="flex items-start gap-3 cursor-pointer"
+                  >
+                    <input
+                      id="reg-step1-preload-tested-setup"
+                      type="checkbox"
+                      checked={preloadTestedTemplates}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setPreloadTestedTemplates(checked);
+                        if (checked) {
+                          setCarrySetupDetected(true);
+                          setTestedStakesSummary((prev) => prev || DEFAULT_JAQK_TESTED_STAKES_SUMMARY);
+                        }
+                      }}
+                      data-testid="register-carry-setup-checkbox"
+                      className="mt-1 w-4 h-4 rounded accent-[#0C55C0]"
+                    />
+                    <div className="min-w-0">
+                      <span className="block text-sm font-bold text-[#F2F7FF]">
+                        Pre-Load My Room With Tested Cash Stakes &amp; Tournament Blind Templates
+                      </span>
+                      <span className="block text-xs text-[#BDD0E2] mt-1">
+                        {testedStakesSummary || DEFAULT_JAQK_TESTED_STAKES_SUMMARY}
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              )}
 
               <div>
                 <label htmlFor="reg-owner-name" className="block text-sm text-[#BDD0E2] mb-1.5">
@@ -1987,7 +2048,10 @@ function Registration({ router }) {
                   <SatinButton variant={selectedTier === key ? 'primary' : 'secondary'}
                     key={key}
                     type="button"
-                    onClick={() => setSelectedTier(key)}
+                    onClick={() => {
+                      userSelectedTierRef.current = true;
+                      setSelectedTier(key);
+                    }}
                     className={`relative p-5 rounded-xl border-2 text-left transition-colors ${
                       selectedTier === key
                         ? 'border-[#1054AE]'

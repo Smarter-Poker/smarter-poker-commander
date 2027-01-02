@@ -82,14 +82,14 @@ function cleanBoundedText(value, fallback, maxLen = 120) {
   return trimmed ? trimmed.slice(0, maxLen) : fallback;
 }
 
-function normalizeTableCountText(raw) {
-  if (raw === null || raw === undefined || String(raw).trim() === '') return '12';
+function parseOptionalTableCountText(raw) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return '';
   const num = Number(raw);
   if (Number.isFinite(num) && num >= 1 && num <= 500) {
     return String(Math.round(num));
   }
   const clean = String(raw).replace(/[^0-9+-]/g, '').trim().slice(0, 16);
-  return clean || '12';
+  return clean || '';
 }
 
 export async function dispatchJaqkHandraiserToWorldHub({
@@ -220,10 +220,10 @@ export default async function handler(req, res) {
     }
 
     const contactName = cleanBoundedText(body.contact_name ?? body.contactName, 'Club Manager', 100);
-    const city = cleanBoundedText(body.city, 'Austin', 80);
-    const rawState = cleanBoundedText(body.state, 'TX', 32).toUpperCase();
-    const state = /^[A-Z]{2}$/.test(rawState) ? rawState : 'TX';
-    const tableCount = normalizeTableCountText(body.table_count ?? body.tableCount);
+    const city = cleanBoundedText(body.city, '', 80);
+    const rawState = cleanBoundedText(body.state, '', 32).toUpperCase();
+    const state = /^[A-Z]{2}$/.test(rawState) ? rawState : '';
+    const tableCount = parseOptionalTableCountText(body.table_count ?? body.tableCount);
     const rawVertical = typeof body.vertical === 'string'
       ? cleanBoundedText(body.vertical, '', 40).toLowerCase()
       : '';
@@ -283,9 +283,9 @@ export default async function handler(req, res) {
         contact_name: contactName,
         email: persistedEmail,
         phone: cleanPhone,
-        city,
-        state,
-        table_count: tableCount,
+        city: city || '',
+        state: state || '',
+        table_count: tableCount || null,
         status: 'demo_completed',
         demo_completed_at: nowIso,
         source: 'jaqk_live_demo',
@@ -309,9 +309,9 @@ export default async function handler(req, res) {
       contactName,
       email: cleanEmail,
       phone: cleanPhone,
-      city,
-      state,
-      tableCount,
+      city: city || null,
+      state: state || null,
+      tableCount: tableCount || null,
       vertical: rawVertical || null,
       rolePersona,
       exploredSurfaces,
@@ -319,13 +319,17 @@ export default async function handler(req, res) {
     });
 
     const params = new URLSearchParams();
-    if (isCharityVertical) {
-      params.set('tier', 'charity');
-    }
+    params.set('tier', isCharityVertical ? 'charity' : 'club');
     params.set('org', rawVenueName);
-    params.set('city', city);
-    params.set('state', state);
-    params.set('tables', tableCount);
+    if (city) {
+      params.set('city', city);
+    }
+    if (state) {
+      params.set('state', state);
+    }
+    if (tableCount) {
+      params.set('tables', tableCount);
+    }
     if (cleanEmail) {
       params.set('email', cleanEmail);
     }

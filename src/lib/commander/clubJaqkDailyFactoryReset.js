@@ -8,6 +8,7 @@
  */
 
 import { invalidateDeviceRevocationCache } from './deviceCredential';
+import { clearRoomGameCatalogCache } from './roomGameNames';
 
 export const CLUB_JAQK_VENUE_ID = 1996;
 export const JAQK_DAILY_RESET_TIMEZONE = 'America/Chicago';
@@ -90,10 +91,129 @@ export const JAQK_CANONICAL_MEMBER_NUMBERS = new Set(
   Array.from({ length: 96 }, (_, idx) => `JAQK-${String(idx + 1).padStart(5, '0')}`),
 );
 
+export const JAQK_CANONICAL_GAME_TYPES = Object.freeze([
+  Object.freeze({
+    short_code: 'NLH12',
+    name: 'NLH 1/2',
+    stakes: '1/2',
+    min_buyin: 100,
+    max_buyin: 300,
+    max_players: 9,
+    time_rate: 13,
+    sort_order: 1,
+    is_active: true,
+  }),
+  Object.freeze({
+    short_code: 'NLH25',
+    name: 'NLH 2/5',
+    stakes: '2/5',
+    min_buyin: 300,
+    max_buyin: 1500,
+    max_players: 9,
+    time_rate: 13,
+    sort_order: 2,
+    is_active: true,
+  }),
+  Object.freeze({
+    short_code: 'NLH510',
+    name: 'NLH 5/10',
+    stakes: '5/10',
+    min_buyin: 1000,
+    max_buyin: 5000,
+    max_players: 9,
+    time_rate: 15,
+    sort_order: 3,
+    is_active: true,
+  }),
+  Object.freeze({
+    short_code: 'PLO125',
+    name: 'PLO 1/2/5',
+    stakes: '1/2/5',
+    min_buyin: 200,
+    max_buyin: 1000,
+    max_players: 9,
+    time_rate: 14,
+    sort_order: 4,
+    is_active: true,
+  }),
+  Object.freeze({
+    short_code: 'PLO2510',
+    name: 'PLO 2/5/10',
+    stakes: '2/5/10',
+    min_buyin: 500,
+    max_buyin: 2500,
+    max_players: 8,
+    time_rate: 15,
+    sort_order: 5,
+    is_active: true,
+  }),
+  Object.freeze({
+    short_code: 'MIX510',
+    name: 'Mixed 5/10',
+    stakes: '5/10',
+    min_buyin: 500,
+    max_buyin: 3000,
+    max_players: 8,
+    time_rate: 15,
+    sort_order: 6,
+    is_active: true,
+  }),
+]);
+
+export const JAQK_CANONICAL_DESK_GAME_TYPES = Object.freeze([
+  'NLH 1/2',
+  'NLH 2/5',
+  'NLH 5/10',
+  'PLO 1/2/5',
+  'PLO 2/5/10',
+]);
+
+export const JAQK_DEFAULT_CANONICAL_WAITLIST_SEEDS = Object.freeze([
+  Object.freeze({ name: 'Jordan Mercer', phone: '+15559001001' }),
+  Object.freeze({ name: 'Samantha Reyes', phone: '+15559001002' }),
+  Object.freeze({ name: 'Derek Holloway', phone: '+15559001003' }),
+  Object.freeze({ name: 'Trevor Chen', phone: '+15559001004' }),
+  Object.freeze({ name: 'Nadia Kowalski', phone: '+15559001005' }),
+  Object.freeze({ name: 'Malik Henderson', phone: '+15559001006' }),
+  Object.freeze({ name: 'Lauren Callahan', phone: '+15559001007' }),
+  Object.freeze({ name: 'Victor Alvarez', phone: '+15559001008' }),
+  Object.freeze({ name: 'Brandon Cho', phone: '+15559001009' }),
+  Object.freeze({ name: 'Hannah Sterling', phone: '+15559001010' }),
+  Object.freeze({ name: 'Gabriel Morales', phone: '+15559001011' }),
+  Object.freeze({ name: 'Avery Lindqvist', phone: '+15559001012' }),
+  Object.freeze({ name: 'Damon Pritchard', phone: '+15559001013' }),
+  Object.freeze({ name: 'celeste_n', displayName: 'Celeste Navarro', phone: '+15559001014' }),
+  Object.freeze({ name: 'Roman Gallagher', phone: '+15559001015' }),
+  Object.freeze({ name: 'Kieran Patel', phone: '+15559001016' }),
+]);
+
 export const JAQK_STALE_EXCESS_MAX_AGE_MS = 4 * 3600 * 1000;
 export const JAQK_HIGH_WATER_MEMBERS = 120;
 export const JAQK_HIGH_WATER_WAITLIST = 30;
 export const JAQK_HIGH_WATER_TOURNAMENTS = 8;
+export const JAQK_HIGH_WATER_TABLES = 20;
+export const JAQK_HIGH_WATER_GAMES = 12;
+
+const _warmLaunchCacheInvalidators = new Set();
+
+export function registerClubJaqkWarmCacheInvalidator(fn) {
+  if (typeof fn === 'function') {
+    _warmLaunchCacheInvalidators.add(fn);
+  }
+  return () => {
+    _warmLaunchCacheInvalidators.delete(fn);
+  };
+}
+
+export function invalidateClubJaqkWarmLaunchCache() {
+  for (const fn of _warmLaunchCacheInvalidators) {
+    try {
+      fn();
+    } catch {
+      /* non-fatal invalidation listener */
+    }
+  }
+}
 
 /**
  * Hard invariant guard called before EVERY delete / update / reset query.
@@ -105,6 +225,575 @@ export function assertClubJaqkVenueOnly(venueId) {
     );
   }
   return CLUB_JAQK_VENUE_ID;
+}
+
+export const assertClubJaqkOnlyVenueId = assertClubJaqkVenueOnly;
+
+function chunkIds(rawIds, chunkSize = 100) {
+  const unique = [...new Set((Array.isArray(rawIds) ? rawIds : []).filter(Boolean).map(String))];
+  const chunks = [];
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    chunks.push(unique.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
+/**
+ * Shared FK dependency cleaner before deleting ANY `commander_members` rows on `venue_id = 1996`.
+ * Hard-guarded by `assertClubJaqkOnlyVenueId(1996)`.
+ *   1. Deletes `commander_time_purchases` (`venue_id = 1996`, `member_id in batch`).
+ *   2. Deletes `commander_table_sessions` (`venue_id = 1996`, `member_id in batch`).
+ *   3. Vacates `commander_table_seats` (`member_id`) and `commander_seats` (`player_id`)
+ *      so physical chair slots on canonical tables are never deleted or left stuck `'occupied'`.
+ *   4. Deletes `commander_checkins`, `commander_waitlist` (`player_id`),
+ *      `commander_player_sessions` (`player_id`), `commander_member_comp_log`,
+ *      `commander_player_reputation`, `commander_freeroll_qualifications`, and
+ *      `commander_league_standings` referencing `batch` in `venue_id = 1996`
+ *      (plus front-money, must-move, interest-pool, locker, box, and tax-event member links).
+ */
+export async function cleanupClubJaqkMemberDependencies(
+  supabaseAdmin,
+  memberIds,
+  { venueId = CLUB_JAQK_VENUE_ID } = {},
+) {
+  const targetVenueId = assertClubJaqkOnlyVenueId(venueId);
+  if (!supabaseAdmin || typeof supabaseAdmin.from !== 'function') {
+    return { cleanedBatches: 0 };
+  }
+  const batches = chunkIds(memberIds, 100);
+  if (batches.length === 0) {
+    return { cleanedBatches: 0 };
+  }
+
+  const [
+    { data: jaqkGamesRaw, error: jaqkGamesErr },
+    { data: jaqkFreerollsRaw, error: jaqkFreerollsErr },
+    { data: jaqkLeaguesRaw, error: jaqkLeaguesErr },
+  ] = await Promise.all([
+    supabaseAdmin.from('commander_games').select('id').eq('venue_id', targetVenueId).limit(300),
+    supabaseAdmin.from('commander_freerolls').select('id').eq('venue_id', targetVenueId).limit(100),
+    supabaseAdmin.from('commander_leagues').select('id').eq('venue_id', targetVenueId).limit(100),
+  ]);
+  if (jaqkGamesErr) {
+    console.warn('[clubJaqkMemberCleanup] games read warning:', jaqkGamesErr.message || jaqkGamesErr);
+  }
+  if (jaqkFreerollsErr) {
+    console.warn('[clubJaqkMemberCleanup] freerolls read warning:', jaqkFreerollsErr.message || jaqkFreerollsErr);
+  }
+  if (jaqkLeaguesErr) {
+    console.warn('[clubJaqkMemberCleanup] leagues read warning:', jaqkLeaguesErr.message || jaqkLeaguesErr);
+  }
+
+  const jaqkGameIds = (Array.isArray(jaqkGamesRaw) ? jaqkGamesRaw : []).map((g) => g.id).filter(Boolean);
+  const jaqkFreerollIds = (Array.isArray(jaqkFreerollsRaw) ? jaqkFreerollsRaw : []).map((f) => f.id).filter(Boolean);
+  const jaqkLeagueIds = (Array.isArray(jaqkLeaguesRaw) ? jaqkLeaguesRaw : []).map((l) => l.id).filter(Boolean);
+
+  for (const batch of batches) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+
+    const { data: memberLinksRaw, error: memberLinksErr } = await supabaseAdmin
+      .from('commander_members')
+      .select('id, user_id')
+      .eq('venue_id', targetVenueId)
+      .in('id', batch);
+    if (memberLinksErr) {
+      console.warn('[clubJaqkMemberCleanup] member user_id read warning:', memberLinksErr.message || memberLinksErr);
+    }
+    const linkedUserIds = (Array.isArray(memberLinksRaw) ? memberLinksRaw : [])
+      .map((m) => m.user_id)
+      .filter(Boolean)
+      .map(String);
+    const playerBatch = [...new Set([...batch, ...linkedUserIds])];
+
+    // 1. Delete commander_time_purchases
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { error: delTpErr } = await supabaseAdmin
+      .from('commander_time_purchases')
+      .delete()
+      .eq('venue_id', targetVenueId)
+      .in('member_id', batch);
+    if (delTpErr) {
+      console.warn('[clubJaqkMemberCleanup] time_purchases delete warning:', delTpErr.message || delTpErr);
+    }
+
+    // 2. Delete commander_table_sessions
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { error: delTsErr } = await supabaseAdmin
+      .from('commander_table_sessions')
+      .delete()
+      .eq('venue_id', targetVenueId)
+      .in('member_id', batch);
+    if (delTsErr) {
+      console.warn('[clubJaqkMemberCleanup] table_sessions delete warning:', delTsErr.message || delTsErr);
+    }
+
+    // 3. Vacate commander_table_seats & commander_seats (never delete canonical chair slots)
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { error: vacTblSeatsErr } = await supabaseAdmin
+      .from('commander_table_seats')
+      .update({
+        status: 'empty',
+        player_name: null,
+        member_id: null,
+        seated_at: null,
+        current_chips: null,
+        away_status: null,
+        away_since: null,
+        missed_blinds: 0,
+      })
+      .eq('venue_id', targetVenueId)
+      .in('member_id', batch);
+    if (vacTblSeatsErr) {
+      console.warn('[clubJaqkMemberCleanup] table_seats vacate warning:', vacTblSeatsErr.message || vacTblSeatsErr);
+    }
+
+    if (jaqkGameIds.length > 0 && playerBatch.length > 0) {
+      assertClubJaqkOnlyVenueId(targetVenueId);
+      const { error: vacGameSeatsErr } = await supabaseAdmin
+        .from('commander_seats')
+        .update({
+          status: 'empty',
+          player_id: null,
+          player_name: null,
+          buyin_amount: null,
+          seated_at: null,
+          away_since: null,
+          session_id: null,
+        })
+        .in('game_id', jaqkGameIds)
+        .in('player_id', playerBatch);
+      if (vacGameSeatsErr) {
+        console.warn('[clubJaqkMemberCleanup] commander_seats vacate warning:', vacGameSeatsErr.message || vacGameSeatsErr);
+      }
+    }
+
+    // 4. Delete checkins, waitlist (player_id), player_sessions (player_id),
+    //    member_comp_log, player_reputation, freeroll_qualifications, league_standings,
+    //    and enterprise member-referenced rows on venue_id = 1996.
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const [
+      { error: delChkErr },
+      { error: delWlErr },
+      { error: delPsErr },
+      { error: delCompLogErr },
+      { error: delRepMemErr },
+      { error: delRepPlyErr },
+      { error: delFmLedgerErr },
+      { error: delMmErr },
+      { error: delInterestErr },
+      { error: unassignLockersErr },
+      { error: delBoxesErr },
+      { error: nullTaxMemErr },
+    ] = await Promise.all([
+      supabaseAdmin.from('commander_checkins').delete().eq('venue_id', targetVenueId).in('member_id', batch),
+      supabaseAdmin.from('commander_waitlist').delete().eq('venue_id', targetVenueId).in('player_id', playerBatch),
+      supabaseAdmin.from('commander_player_sessions').delete().eq('venue_id', targetVenueId).in('player_id', playerBatch),
+      supabaseAdmin.from('commander_member_comp_log').delete().eq('venue_id', targetVenueId).in('member_id', batch),
+      supabaseAdmin.from('commander_player_reputation').delete().eq('venue_id', targetVenueId).in('member_id', batch),
+      supabaseAdmin.from('commander_player_reputation').delete().eq('venue_id', targetVenueId).in('player_id', playerBatch),
+      supabaseAdmin.from('commander_front_money_ledger').delete().eq('venue_id', targetVenueId).in('member_id', batch),
+      supabaseAdmin.from('commander_must_move_queue').delete().eq('venue_id', targetVenueId).in('member_id', batch),
+      supabaseAdmin.from('commander_game_interest_commitments').delete().eq('venue_id', targetVenueId).in('member_id', batch),
+      supabaseAdmin
+        .from('commander_physical_safe_lockers')
+        .update({
+          status: 'available',
+          member_id: null,
+          member_name: null,
+          player_id: null,
+          assigned_at: null,
+          next_billing_date: null,
+        })
+        .eq('venue_id', targetVenueId)
+        .in('member_id', batch),
+      supabaseAdmin.from('commander_player_boxes').delete().eq('venue_id', targetVenueId).in('member_id', batch),
+      supabaseAdmin.from('commander_tax_events').update({ member_id: null }).eq('venue_id', targetVenueId).in('member_id', batch),
+    ]);
+    if (delChkErr) console.warn('[clubJaqkMemberCleanup] checkins delete warning:', delChkErr.message || delChkErr);
+    if (delWlErr) console.warn('[clubJaqkMemberCleanup] waitlist delete warning:', delWlErr.message || delWlErr);
+    if (delPsErr) console.warn('[clubJaqkMemberCleanup] player_sessions delete warning:', delPsErr.message || delPsErr);
+    if (delCompLogErr) console.warn('[clubJaqkMemberCleanup] member_comp_log delete warning:', delCompLogErr.message || delCompLogErr);
+    if (delRepMemErr) console.warn('[clubJaqkMemberCleanup] reputation(member_id) delete warning:', delRepMemErr.message || delRepMemErr);
+    if (delRepPlyErr) console.warn('[clubJaqkMemberCleanup] reputation(player_id) delete warning:', delRepPlyErr.message || delRepPlyErr);
+    if (delFmLedgerErr) console.warn('[clubJaqkMemberCleanup] front_money_ledger delete warning:', delFmLedgerErr.message || delFmLedgerErr);
+    if (delMmErr) console.warn('[clubJaqkMemberCleanup] must_move_queue delete warning:', delMmErr.message || delMmErr);
+    if (delInterestErr) console.warn('[clubJaqkMemberCleanup] interest_commitments delete warning:', delInterestErr.message || delInterestErr);
+    if (unassignLockersErr) console.warn('[clubJaqkMemberCleanup] safe_lockers unassign warning:', unassignLockersErr.message || unassignLockersErr);
+    if (delBoxesErr) console.warn('[clubJaqkMemberCleanup] player_boxes delete warning:', delBoxesErr.message || delBoxesErr);
+    if (nullTaxMemErr) console.warn('[clubJaqkMemberCleanup] tax_events unlink warning:', nullTaxMemErr.message || nullTaxMemErr);
+
+    const { error: delFmAccErr } = await supabaseAdmin
+      .from('commander_front_money_accounts')
+      .delete()
+      .eq('venue_id', targetVenueId)
+      .in('member_id', batch);
+    if (delFmAccErr) {
+      console.warn('[clubJaqkMemberCleanup] front_money_accounts delete warning:', delFmAccErr.message || delFmAccErr);
+    }
+
+    if (jaqkFreerollIds.length > 0 && playerBatch.length > 0) {
+      assertClubJaqkOnlyVenueId(targetVenueId);
+      const { data: qualRows, error: qualReadErr } = await supabaseAdmin
+        .from('commander_freeroll_qualifications')
+        .select('id')
+        .in('freeroll_id', jaqkFreerollIds)
+        .in('player_id', playerBatch);
+      if (qualReadErr) {
+        console.warn('[clubJaqkMemberCleanup] freeroll_qualifications read warning:', qualReadErr.message || qualReadErr);
+      }
+      const qualIds = (Array.isArray(qualRows) ? qualRows : []).map((q) => q.id).filter(Boolean);
+      if (qualIds.length > 0) {
+        const { error: delAttErr } = await supabaseAdmin
+          .from('commander_freeroll_attendance')
+          .delete()
+          .in('qualification_id', qualIds);
+        if (delAttErr) {
+          console.warn('[clubJaqkMemberCleanup] freeroll_attendance delete warning:', delAttErr.message || delAttErr);
+        }
+      }
+      const { error: delQualErr } = await supabaseAdmin
+        .from('commander_freeroll_qualifications')
+        .delete()
+        .in('freeroll_id', jaqkFreerollIds)
+        .in('player_id', playerBatch);
+      if (delQualErr) {
+        console.warn('[clubJaqkMemberCleanup] freeroll_qualifications delete warning:', delQualErr.message || delQualErr);
+      }
+    }
+
+    if (jaqkLeagueIds.length > 0) {
+      assertClubJaqkOnlyVenueId(targetVenueId);
+      const [
+        { error: delLsMemErr },
+        { error: delLsPlyErr },
+      ] = await Promise.all([
+        supabaseAdmin
+          .from('commander_league_standings')
+          .delete()
+          .in('league_id', jaqkLeagueIds)
+          .in('member_id', batch),
+        supabaseAdmin
+          .from('commander_league_standings')
+          .delete()
+          .in('league_id', jaqkLeagueIds)
+          .in('player_id', playerBatch),
+      ]);
+      if (delLsMemErr) {
+        console.warn('[clubJaqkMemberCleanup] league_standings(member_id) delete warning:', delLsMemErr.message || delLsMemErr);
+      }
+      if (delLsPlyErr) {
+        console.warn('[clubJaqkMemberCleanup] league_standings(player_id) delete warning:', delLsPlyErr.message || delLsPlyErr);
+      }
+    }
+  }
+
+  return { cleanedBatches: batches.length };
+}
+
+/**
+ * Deduplicates `commander_game_types` on `venue_id = 1996` down to the 6 canonical
+ * unique game types (`NLH12`, `NLH25`, `NLH510`, `PLO125`, `PLO2510`, `MIX510`)
+ * with exact stakes (`PLO 1/2/5` -> `'1/2/5'`, `PLO 2/5/10` -> `'2/5/10'`).
+ */
+export async function syncClubJaqkCanonicalGameTypes(
+  supabaseAdmin,
+  { venueId = CLUB_JAQK_VENUE_ID, nowIso = new Date().toISOString() } = {},
+) {
+  const targetVenueId = assertClubJaqkOnlyVenueId(venueId);
+  if (!supabaseAdmin || typeof supabaseAdmin.from !== 'function') {
+    return { kept: 0, inserted: 0, deletedDuplicates: 0 };
+  }
+
+  const { data: existingRowsRaw, error: readErr } = await supabaseAdmin
+    .from('commander_game_types')
+    .select('id, venue_id, short_code, name, stakes, min_buyin, max_buyin, max_players, time_rate, sort_order, is_active')
+    .eq('venue_id', targetVenueId)
+    .order('sort_order', { ascending: true })
+    .limit(200);
+  if (readErr) {
+    console.warn('[clubJaqkGameTypes] game_types read warning:', readErr.message || readErr);
+    return { kept: 0, inserted: 0, deletedDuplicates: 0 };
+  }
+
+  const existingRows = Array.isArray(existingRowsRaw) ? existingRowsRaw : [];
+  const specByCode = new Map(
+    JAQK_CANONICAL_GAME_TYPES.map((sp) => [sp.short_code.toUpperCase(), sp]),
+  );
+  const specByName = new Map(
+    JAQK_CANONICAL_GAME_TYPES.map((sp) => [sp.name.toLowerCase(), sp]),
+  );
+
+  const retainedRowByCode = new Map();
+  const duplicateOrExtraIds = [];
+
+  for (const row of existingRows) {
+    if (Number(row.venue_id) !== targetVenueId) continue;
+    const rawCode = String(row.short_code || '').trim().toUpperCase();
+    const rawName = String(row.name || '').trim().toLowerCase();
+    const matchedSpec = specByCode.get(rawCode) || specByName.get(rawName) || null;
+    if (matchedSpec && !retainedRowByCode.has(matchedSpec.short_code)) {
+      retainedRowByCode.set(matchedSpec.short_code, row);
+    } else if (row.id) {
+      duplicateOrExtraIds.push(row.id);
+    }
+  }
+
+  if (duplicateOrExtraIds.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { error: delDupErr } = await supabaseAdmin
+      .from('commander_game_types')
+      .delete()
+      .eq('venue_id', targetVenueId)
+      .in('id', duplicateOrExtraIds);
+    if (delDupErr) {
+      console.warn('[clubJaqkGameTypes] duplicate game_types delete warning:', delDupErr.message || delDupErr);
+    }
+  }
+
+  const toInsert = [];
+  let kept = 0;
+
+  for (const spec of JAQK_CANONICAL_GAME_TYPES) {
+    const existing = retainedRowByCode.get(spec.short_code);
+    if (existing?.id) {
+      kept += 1;
+      const needsPatch =
+        String(existing.short_code || '').trim() !== spec.short_code
+        || String(existing.name || '').trim() !== spec.name
+        || String(existing.stakes || '').trim() !== spec.stakes
+        || Number(existing.min_buyin) !== spec.min_buyin
+        || Number(existing.max_buyin) !== spec.max_buyin
+        || Number(existing.max_players) !== spec.max_players
+        || Number(existing.time_rate) !== spec.time_rate
+        || Number(existing.sort_order) !== spec.sort_order
+        || existing.is_active !== true;
+      if (needsPatch) {
+        assertClubJaqkOnlyVenueId(targetVenueId);
+        const { error: updGtErr } = await supabaseAdmin
+          .from('commander_game_types')
+          .update({
+            short_code: spec.short_code,
+            name: spec.name,
+            stakes: spec.stakes,
+            min_buyin: spec.min_buyin,
+            max_buyin: spec.max_buyin,
+            max_players: spec.max_players,
+            time_rate: spec.time_rate,
+            sort_order: spec.sort_order,
+            is_active: true,
+            updated_at: nowIso,
+          })
+          .eq('id', existing.id)
+          .eq('venue_id', targetVenueId);
+        if (updGtErr) {
+          console.warn('[clubJaqkGameTypes] canonical game_type update warning:', updGtErr.message || updGtErr);
+        }
+      }
+    } else {
+      toInsert.push({
+        venue_id: targetVenueId,
+        short_code: spec.short_code,
+        name: spec.name,
+        stakes: spec.stakes,
+        min_buyin: spec.min_buyin,
+        max_buyin: spec.max_buyin,
+        max_players: spec.max_players,
+        time_rate: spec.time_rate,
+        sort_order: spec.sort_order,
+        is_active: true,
+        updated_at: nowIso,
+      });
+    }
+  }
+
+  if (toInsert.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { error: insGtErr } = await supabaseAdmin
+      .from('commander_game_types')
+      .insert(toInsert);
+    if (insGtErr) {
+      console.warn('[clubJaqkGameTypes] canonical game_types insert warning:', insGtErr.message || insGtErr);
+    }
+  }
+
+  clearRoomGameCatalogCache();
+  return {
+    kept,
+    inserted: toInsert.length,
+    deletedDuplicates: duplicateOrExtraIds.length,
+  };
+}
+
+/**
+ * Topological FK cleanup helper for deleting extra `commander_games` rows on `venue_id = 1996`.
+ * Shared by `resetClubJaqkToFactoryDefault` and `tidyStaleExcessClubJaqkRecords`.
+ */
+async function cleanupExtraClubJaqkGames(supabaseAdmin, targetVenueId, rawExtraGameIds) {
+  assertClubJaqkOnlyVenueId(targetVenueId);
+  const extraGameIds = [...new Set((Array.isArray(rawExtraGameIds) ? rawExtraGameIds : []).filter(Boolean))];
+  if (extraGameIds.length === 0) return 0;
+
+  const { data: extraSeatsRaw, error: extraSeatsReadErr } = await supabaseAdmin
+    .from('commander_seats')
+    .select('id')
+    .in('game_id', extraGameIds);
+  if (extraSeatsReadErr) {
+    console.warn('[clubJaqkGamesCleanup] extra seats read warning:', extraSeatsReadErr.message || extraSeatsReadErr);
+  }
+  const extraSeatIds = (Array.isArray(extraSeatsRaw) ? extraSeatsRaw : []).map((s) => s.id).filter(Boolean);
+
+  if (extraSeatIds.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { error: delSeatReqErr } = await supabaseAdmin
+      .from('commander_service_requests')
+      .delete()
+      .eq('venue_id', targetVenueId)
+      .in('seat_id', extraSeatIds);
+    if (delSeatReqErr) {
+      console.warn('[clubJaqkGamesCleanup] seat service_requests delete warning:', delSeatReqErr.message || delSeatReqErr);
+    }
+  }
+
+  assertClubJaqkOnlyVenueId(targetVenueId);
+  const [
+    { error: delGameReqErr },
+    { error: delGameHhErr },
+    { error: delGameHistErr },
+    { error: delGameRotErr },
+    { error: delMmFeederErr },
+    { error: delMmMainErr },
+    { error: nullWlGameErr },
+    { error: nullTblCurGameErr },
+    { error: nullParentGameErr },
+    { error: nullMustMoveGameErr },
+  ] = await Promise.all([
+    supabaseAdmin.from('commander_service_requests').delete().eq('venue_id', targetVenueId).in('game_id', extraGameIds),
+    supabaseAdmin.from('commander_high_hands').delete().eq('venue_id', targetVenueId).in('game_id', extraGameIds),
+    supabaseAdmin.from('commander_hand_history').delete().eq('venue_id', targetVenueId).in('game_id', extraGameIds),
+    supabaseAdmin.from('commander_dealer_rotations').delete().eq('venue_id', targetVenueId).in('game_id', extraGameIds),
+    supabaseAdmin.from('commander_must_move_queue').delete().eq('venue_id', targetVenueId).in('feeder_game_id', extraGameIds),
+    supabaseAdmin.from('commander_must_move_queue').delete().eq('venue_id', targetVenueId).in('main_game_id', extraGameIds),
+    supabaseAdmin.from('commander_waitlist').update({ game_id: null }).eq('venue_id', targetVenueId).in('game_id', extraGameIds),
+    supabaseAdmin.from('commander_tables').update({ current_game_id: null }).eq('venue_id', targetVenueId).in('current_game_id', extraGameIds),
+    supabaseAdmin.from('commander_games').update({ parent_game_id: null }).eq('venue_id', targetVenueId).in('parent_game_id', extraGameIds),
+    supabaseAdmin.from('commander_games').update({ must_move_to: null }).eq('venue_id', targetVenueId).in('must_move_to', extraGameIds),
+  ]);
+  if (delGameReqErr) console.warn('[clubJaqkGamesCleanup] service_requests delete warning:', delGameReqErr.message || delGameReqErr);
+  if (delGameHhErr) console.warn('[clubJaqkGamesCleanup] high_hands delete warning:', delGameHhErr.message || delGameHhErr);
+  if (delGameHistErr) console.warn('[clubJaqkGamesCleanup] hand_history delete warning:', delGameHistErr.message || delGameHistErr);
+  if (delGameRotErr) console.warn('[clubJaqkGamesCleanup] dealer_rotations delete warning:', delGameRotErr.message || delGameRotErr);
+  if (delMmFeederErr) console.warn('[clubJaqkGamesCleanup] must_move feeder delete warning:', delMmFeederErr.message || delMmFeederErr);
+  if (delMmMainErr) console.warn('[clubJaqkGamesCleanup] must_move main delete warning:', delMmMainErr.message || delMmMainErr);
+  if (nullWlGameErr) console.warn('[clubJaqkGamesCleanup] waitlist game_id null warning:', nullWlGameErr.message || nullWlGameErr);
+  if (nullTblCurGameErr) console.warn('[clubJaqkGamesCleanup] tables current_game_id null warning:', nullTblCurGameErr.message || nullTblCurGameErr);
+  if (nullParentGameErr) console.warn('[clubJaqkGamesCleanup] games parent_game_id null warning:', nullParentGameErr.message || nullParentGameErr);
+  if (nullMustMoveGameErr) console.warn('[clubJaqkGamesCleanup] games must_move_to null warning:', nullMustMoveGameErr.message || nullMustMoveGameErr);
+
+  const { error: delGsErr } = await supabaseAdmin
+    .from('commander_seats')
+    .delete()
+    .in('game_id', extraGameIds);
+  if (delGsErr) {
+    console.warn('[clubJaqkGamesCleanup] extra commander_seats delete warning:', delGsErr.message || delGsErr);
+  }
+
+  const { error: delExtraGamesErr } = await supabaseAdmin
+    .from('commander_games')
+    .delete()
+    .in('id', extraGameIds)
+    .eq('venue_id', targetVenueId);
+  if (delExtraGamesErr) {
+    console.warn('[clubJaqkGamesCleanup] extra games delete warning:', delExtraGamesErr.message || delExtraGamesErr);
+    return 0;
+  }
+  return extraGameIds.length;
+}
+
+/**
+ * Topological FK cleanup helper for deleting extra `commander_tables` rows (`table_number < 1 || > 20`)
+ * on `venue_id = 1996`. Never touches real paired TVs (`table_id == null` or canonical tables 1..20).
+ */
+async function cleanupExtraClubJaqkTables(supabaseAdmin, targetVenueId, extraTables) {
+  assertClubJaqkOnlyVenueId(targetVenueId);
+  const rows = Array.isArray(extraTables) ? extraTables : [];
+  const extraTableIds = [...new Set(rows.map((t) => t.id).filter(Boolean))];
+  const extraTableNums = [...new Set(rows.map((t) => Number(t.table_number)).filter((n) => Number.isFinite(n)))];
+  if (extraTableIds.length === 0) return { deletedTables: 0, deletedTableGames: 0 };
+
+  if (extraTableNums.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const [
+      { error: delExtraSeatsErr },
+      { error: delExtraSessErr },
+    ] = await Promise.all([
+      supabaseAdmin.from('commander_table_seats').delete().eq('venue_id', targetVenueId).in('table_number', extraTableNums),
+      supabaseAdmin.from('commander_table_sessions').delete().eq('venue_id', targetVenueId).in('table_number', extraTableNums),
+    ]);
+    if (delExtraSeatsErr) {
+      console.warn('[clubJaqkTablesCleanup] extra table_seats delete warning:', delExtraSeatsErr.message || delExtraSeatsErr);
+    }
+    if (delExtraSessErr) {
+      console.warn('[clubJaqkTablesCleanup] extra table_sessions delete warning:', delExtraSessErr.message || delExtraSessErr);
+    }
+  }
+
+  assertClubJaqkOnlyVenueId(targetVenueId);
+  const { data: tableGamesRaw, error: tableGamesReadErr } = await supabaseAdmin
+    .from('commander_games')
+    .select('id')
+    .eq('venue_id', targetVenueId)
+    .in('table_id', extraTableIds);
+  if (tableGamesReadErr) {
+    console.warn('[clubJaqkTablesCleanup] extra table games read warning:', tableGamesReadErr.message || tableGamesReadErr);
+  }
+  const tableGameIds = (Array.isArray(tableGamesRaw) ? tableGamesRaw : []).map((g) => g.id).filter(Boolean);
+  let deletedTableGames = 0;
+  if (tableGameIds.length > 0) {
+    deletedTableGames = await cleanupExtraClubJaqkGames(supabaseAdmin, targetVenueId, tableGameIds);
+  }
+
+  assertClubJaqkOnlyVenueId(targetVenueId);
+  const [
+    { error: delTblRotErr },
+    { error: delTblHhErr },
+    { error: delTblIncErr },
+    { error: delTblAwardsErr },
+    { error: delTblHistErr },
+    { error: delTblDispErr },
+    { error: delTblStreamsErr },
+    { error: delTblMmFeedErr },
+    { error: delTblMmMainErr },
+  ] = await Promise.all([
+    supabaseAdmin.from('commander_dealer_rotations').delete().eq('venue_id', targetVenueId).in('table_id', extraTableIds),
+    supabaseAdmin.from('commander_high_hands').delete().eq('venue_id', targetVenueId).in('table_id', extraTableIds),
+    supabaseAdmin.from('commander_incidents').delete().eq('venue_id', targetVenueId).in('table_id', extraTableIds),
+    supabaseAdmin.from('commander_promotion_awards').delete().eq('venue_id', targetVenueId).in('table_id', extraTableIds),
+    supabaseAdmin.from('commander_hand_history').delete().eq('venue_id', targetVenueId).in('table_id', extraTableIds),
+    supabaseAdmin.from('commander_table_displays').delete().eq('venue_id', targetVenueId).in('table_id', extraTableIds),
+    supabaseAdmin.from('commander_streams').delete().eq('venue_id', targetVenueId).in('table_id', extraTableIds),
+    supabaseAdmin.from('commander_must_move_queue').delete().eq('venue_id', targetVenueId).in('feeder_table_id', extraTableIds),
+    supabaseAdmin.from('commander_must_move_queue').delete().eq('venue_id', targetVenueId).in('main_table_id', extraTableIds),
+  ]);
+  if (delTblRotErr) console.warn('[clubJaqkTablesCleanup] dealer_rotations delete warning:', delTblRotErr.message || delTblRotErr);
+  if (delTblHhErr) console.warn('[clubJaqkTablesCleanup] high_hands delete warning:', delTblHhErr.message || delTblHhErr);
+  if (delTblIncErr) console.warn('[clubJaqkTablesCleanup] incidents delete warning:', delTblIncErr.message || delTblIncErr);
+  if (delTblAwardsErr) console.warn('[clubJaqkTablesCleanup] promotion_awards delete warning:', delTblAwardsErr.message || delTblAwardsErr);
+  if (delTblHistErr) console.warn('[clubJaqkTablesCleanup] hand_history delete warning:', delTblHistErr.message || delTblHistErr);
+  if (delTblDispErr) console.warn('[clubJaqkTablesCleanup] table_displays delete warning:', delTblDispErr.message || delTblDispErr);
+  if (delTblStreamsErr) console.warn('[clubJaqkTablesCleanup] streams delete warning:', delTblStreamsErr.message || delTblStreamsErr);
+  if (delTblMmFeedErr) console.warn('[clubJaqkTablesCleanup] must_move feeder_table delete warning:', delTblMmFeedErr.message || delTblMmFeedErr);
+  if (delTblMmMainErr) console.warn('[clubJaqkTablesCleanup] must_move main_table delete warning:', delTblMmMainErr.message || delTblMmMainErr);
+
+  const { error: delExtraTblErr } = await supabaseAdmin
+    .from('commander_tables')
+    .delete()
+    .in('id', extraTableIds)
+    .eq('venue_id', targetVenueId);
+  if (delExtraTblErr) {
+    console.warn('[clubJaqkTablesCleanup] extra tables delete warning:', delExtraTblErr.message || delExtraTblErr);
+    return { deletedTables: 0, deletedTableGames };
+  }
+  return { deletedTables: extraTableIds.length, deletedTableGames };
 }
 
 /**
@@ -185,7 +874,7 @@ export async function readClubJaqkResetMetadata(
   supabaseAdmin,
   { venueId = CLUB_JAQK_VENUE_ID, now = new Date() } = {},
 ) {
-  const targetVenueId = assertClubJaqkVenueOnly(venueId);
+  const targetVenueId = assertClubJaqkOnlyVenueId(venueId);
   const todayCt = getClubJaqkCentralDateKey(now);
   const { data: settingsRow, error: settingsErr } = await supabaseAdmin
     .from('commander_venue_settings')
@@ -216,7 +905,7 @@ export async function readClubJaqkResetMetadata(
     lastDailyResetCtDate,
     resetEpoch,
     resetEpochToken: formatClubJaqkResetEpochToken(lastDailyResetCtDate || todayCt, resetEpoch),
-    needsDailyReset: Boolean(lastDailyResetCtDate && lastDailyResetCtDate !== todayCt),
+    needsDailyReset: Boolean(!lastDailyResetCtDate || lastDailyResetCtDate !== todayCt),
     needsInitialStamp: !lastDailyResetCtDate,
   };
 }
@@ -232,11 +921,20 @@ function stripRevokedMemberTags(rawNotes) {
 
 /**
  * Deterministic, idempotent Full Factory-Default Reset strictly scoped to `venue_id = 1996`.
- * Wipes visitor-created extra rows across members, tables, games, waitlist, tournaments,
- * dealers, staff, promotions, leagues, freerolls, F&B requests, chip runner, floor calls,
- * incidents, shift handoffs, cage transactions, CTR filings, reputation, and drawers,
- * restores all 96 canonical members (`JAQK-00001..JAQK-00096`) with fresh prepaid time
- * balances and comps, increments `jaqk_reset_epoch`, and stamps `last_daily_factory_reset_ct_date`.
+ * Executes strict topological FK delete ordering:
+ *   1. Volatile child tables FIRST (`commander_high_hands`, `commander_service_requests`,
+ *      `commander_incidents`, `commander_floor_calls`, `commander_hand_history`,
+ *      `commander_promotion_awards`, runner tickets, shift handoffs, reputation, must-move).
+ *   2. Member FK dependency cleanup (`cleanupClubJaqkMemberDependencies`) -> non-canonical
+ *      `commander_members` wipe -> 96 canonical members (`JAQK-00001..00096`) restore.
+ *   3. Topological `extraTableIds` & `extraGameIds` cleanup + full non-canonical `commander_waitlist` wipe.
+ *   4. Extra tournaments, dealers, promotions, leagues, freerolls cleanup.
+ *   5. Zero-`42501`/`P0403` handling: NEVER `.delete()` `commander_ctr_filings` or `commander_cashier_drawers`
+ *      (`UPDATE` extra/older drawers to valid `status = 'closed'`, reopen canonical `todayCt` drawer),
+ *      and `23503` per-row fallback on `commander_cash_transactions`.
+ *   6. Deduplicate `commander_game_types` (6 canonical rows) & set `desk_customization.gameTypes`.
+ *   7. Extra `commander_staff` deletion LAST (after nulling `created_by`/`approved_by`/`processed_by`/`frozen_by`).
+ *   8. Persist `last_daily_factory_reset_ct_date`, monotonic `jaqk_reset_epoch`, and invalidate warm cache.
  */
 export async function resetClubJaqkToFactoryDefault(
   supabaseAdmin,
@@ -244,14 +942,14 @@ export async function resetClubJaqkToFactoryDefault(
     venueId = CLUB_JAQK_VENUE_ID,
     now = new Date(),
     seedMembers = [],
-    canonicalWaitlistSeeds = [],
+    canonicalWaitlistSeeds = JAQK_DEFAULT_CANONICAL_WAITLIST_SEEDS,
     reason = 'daily_midnight_ct',
   } = {},
 ) {
   if (!supabaseAdmin || typeof supabaseAdmin.from !== 'function') {
     throw new Error('Supabase Admin Client Is Required');
   }
-  const targetVenueId = assertClubJaqkVenueOnly(venueId);
+  const targetVenueId = assertClubJaqkOnlyVenueId(venueId);
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
   const nowIso = nowDate.toISOString();
@@ -283,8 +981,8 @@ export async function resetClubJaqkToFactoryDefault(
     deletedExtraPromotions: 0,
   };
 
-  // ── 1. Staff Roster Cleanup (protect demo@clubjaqk.com, Dan owner, & canonical staff) ─
-  assertClubJaqkVenueOnly(targetVenueId);
+  // ── 0. Read Staff Roster Early (for canonical staff ID set; delete extraStaffIds LAST!) ─
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const { data: allStaffRaw, error: staffReadErr } = await supabaseAdmin
     .from('commander_staff')
     .select('id, venue_id, user_id, linked_user_id, email, display_name, role, is_active, qr_code')
@@ -306,30 +1004,44 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
 
-  if (extraStaffIds.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
-    const { error: delStaffTcErr } = await supabaseAdmin
-      .from('commander_time_clock')
-      .delete()
-      .in('staff_id', extraStaffIds)
-      .eq('venue_id', targetVenueId);
-    if (delStaffTcErr) {
-      console.warn('[clubJaqkDailyReset] extra staff time_clock cleanup warning:', delStaffTcErr.message || delStaffTcErr);
-    }
-    const { error: delStaffErr } = await supabaseAdmin
-      .from('commander_staff')
-      .delete()
-      .in('id', extraStaffIds)
-      .eq('venue_id', targetVenueId);
-    if (delStaffErr) {
-      console.warn('[clubJaqkDailyReset] extra staff delete warning:', delStaffErr.message || delStaffErr);
-    } else {
-      summary.deletedExtraStaff = extraStaffIds.length;
-    }
-  }
+  // ── 1. Volatile Child-Table Deletes FIRST (BEFORE promotions, seats, games, tables, staff!) ─
+  assertClubJaqkOnlyVenueId(targetVenueId);
+  const [
+    { error: clrHhErr },
+    { error: clrReqErr },
+    { error: clrIncErr },
+    { error: clrFcErr },
+    { error: clrHistErr },
+    { error: clrAwardsErr },
+    { error: clrRunnerErr },
+    { error: clrHoErr },
+    { error: clrRepErr },
+    { error: clrMmErr },
+  ] = await Promise.all([
+    supabaseAdmin.from('commander_high_hands').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_service_requests').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_incidents').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_floor_calls').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_hand_history').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_promotion_awards').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_chip_runner_tickets').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_shift_handoffs').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_player_reputation').delete().eq('venue_id', targetVenueId),
+    supabaseAdmin.from('commander_must_move_queue').delete().eq('venue_id', targetVenueId),
+  ]);
+  if (clrHhErr) console.warn('[clubJaqkDailyReset] high_hands clear warning:', clrHhErr.message || clrHhErr);
+  if (clrReqErr) console.warn('[clubJaqkDailyReset] service_requests clear warning:', clrReqErr.message || clrReqErr);
+  if (clrIncErr) console.warn('[clubJaqkDailyReset] incidents clear warning:', clrIncErr.message || clrIncErr);
+  if (clrFcErr) console.warn('[clubJaqkDailyReset] floor_calls clear warning:', clrFcErr.message || clrFcErr);
+  if (clrHistErr) console.warn('[clubJaqkDailyReset] hand_history clear warning:', clrHistErr.message || clrHistErr);
+  if (clrAwardsErr) console.warn('[clubJaqkDailyReset] promotion_awards clear warning:', clrAwardsErr.message || clrAwardsErr);
+  if (clrRunnerErr) console.warn('[clubJaqkDailyReset] chip_runner_tickets clear warning:', clrRunnerErr.message || clrRunnerErr);
+  if (clrHoErr) console.warn('[clubJaqkDailyReset] shift_handoffs clear warning:', clrHoErr.message || clrHoErr);
+  if (clrRepErr) console.warn('[clubJaqkDailyReset] player_reputation clear warning:', clrRepErr.message || clrRepErr);
+  if (clrMmErr) console.warn('[clubJaqkDailyReset] must_move_queue clear warning:', clrMmErr.message || clrMmErr);
 
   // ── 2. Members Cleanup & 96-Member Canonical Factory Reset (`JAQK-00001..00096`) ─
-  assertClubJaqkVenueOnly(targetVenueId);
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const { data: existingMembersRaw, error: membersReadErr } = await supabaseAdmin
     .from('commander_members')
     .select('id, venue_id, member_number, first_name, last_name, email, phone, membership_tier, membership_status, notes')
@@ -353,30 +1065,10 @@ export async function resetClubJaqkToFactoryDefault(
   }
 
   if (nonCanonicalMemberIds.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
-    // Clear dependent references on venue 1996 before deleting visitor-created extra members
-    const [
-      { error: depCheckinErr },
-      { error: depSessErr },
-      { error: depSeatsErr },
-      { error: depCompErr },
-      { error: depRepErr },
-    ] = await Promise.all([
-      supabaseAdmin.from('commander_checkins').delete().in('member_id', nonCanonicalMemberIds).eq('venue_id', targetVenueId),
-      supabaseAdmin.from('commander_table_sessions').delete().in('member_id', nonCanonicalMemberIds).eq('venue_id', targetVenueId),
-      supabaseAdmin
-        .from('commander_table_seats')
-        .update({ status: 'empty', member_id: null, player_name: null, seated_at: null, current_chips: null })
-        .in('member_id', nonCanonicalMemberIds)
-        .eq('venue_id', targetVenueId),
-      supabaseAdmin.from('commander_member_comp_log').delete().in('member_id', nonCanonicalMemberIds).eq('venue_id', targetVenueId),
-      supabaseAdmin.from('commander_player_reputation').delete().in('member_id', nonCanonicalMemberIds).eq('venue_id', targetVenueId),
-    ]);
-    if (depCheckinErr) console.warn('[clubJaqkDailyReset] non-canonical checkins cleanup warning:', depCheckinErr.message || depCheckinErr);
-    if (depSessErr) console.warn('[clubJaqkDailyReset] non-canonical sessions cleanup warning:', depSessErr.message || depSessErr);
-    if (depSeatsErr) console.warn('[clubJaqkDailyReset] non-canonical seats cleanup warning:', depSeatsErr.message || depSeatsErr);
-    if (depCompErr) console.warn('[clubJaqkDailyReset] non-canonical comp_log cleanup warning:', depCompErr.message || depCompErr);
-    if (depRepErr) console.warn('[clubJaqkDailyReset] non-canonical reputation cleanup warning:', depRepErr.message || depRepErr);
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    await cleanupClubJaqkMemberDependencies(supabaseAdmin, nonCanonicalMemberIds, {
+      venueId: targetVenueId,
+    });
 
     const { error: delMembersErr } = await supabaseAdmin
       .from('commander_members')
@@ -402,7 +1094,7 @@ export async function resetClubJaqkToFactoryDefault(
     const existingRow = canonicalByNumber.get(mNum);
 
     if (existingRow?.id) {
-      assertClubJaqkVenueOnly(targetVenueId);
+      assertClubJaqkOnlyVenueId(targetVenueId);
       const cleanedNotes = stripRevokedMemberTags(existingRow.notes);
       const fullUpdatePayload = {
         first_name: seed.first_name,
@@ -468,7 +1160,7 @@ export async function resetClubJaqkToFactoryDefault(
   }
 
   if (missingCanonicalPayloads.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
+    assertClubJaqkOnlyVenueId(targetVenueId);
     let { error: insCanonErr } = await supabaseAdmin
       .from('commander_members')
       .insert(missingCanonicalPayloads);
@@ -486,8 +1178,8 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
 
-  // ── 3. Tables, Extra Games, Sessions & Waitlist Cleanup ───────────────────
-  assertClubJaqkVenueOnly(targetVenueId);
+  // ── 3. Tables, Extra Games, Checkins & Full Non-Canonical Waitlist Cleanup ─
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const { data: allTablesRaw, error: tblReadErr } = await supabaseAdmin
     .from('commander_tables')
     .select('id, venue_id, table_number')
@@ -503,39 +1195,9 @@ export async function resetClubJaqkToFactoryDefault(
   });
 
   if (extraTables.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
-    const extraTableIds = extraTables.map((t) => t.id).filter(Boolean);
-    const extraTableNums = extraTables.map((t) => Number(t.table_number)).filter((n) => Number.isFinite(n));
-    if (extraTableNums.length > 0) {
-      const { error: delExtraSeatsErr } = await supabaseAdmin
-        .from('commander_table_seats')
-        .delete()
-        .in('table_number', extraTableNums)
-        .eq('venue_id', targetVenueId);
-      if (delExtraSeatsErr) {
-        console.warn('[clubJaqkDailyReset] extra table_seats delete warning:', delExtraSeatsErr.message || delExtraSeatsErr);
-      }
-    }
-    if (extraTableIds.length > 0) {
-      const { error: delExtraTblGamesErr } = await supabaseAdmin
-        .from('commander_games')
-        .delete()
-        .in('table_id', extraTableIds)
-        .eq('venue_id', targetVenueId);
-      if (delExtraTblGamesErr) {
-        console.warn('[clubJaqkDailyReset] extra table games delete warning:', delExtraTblGamesErr.message || delExtraTblGamesErr);
-      }
-      const { error: delExtraTblErr } = await supabaseAdmin
-        .from('commander_tables')
-        .delete()
-        .in('id', extraTableIds)
-        .eq('venue_id', targetVenueId);
-      if (delExtraTblErr) {
-        console.warn('[clubJaqkDailyReset] extra tables delete warning:', delExtraTblErr.message || delExtraTblErr);
-      } else {
-        summary.deletedExtraTables = extraTableIds.length;
-      }
-    }
+    const tblCleanup = await cleanupExtraClubJaqkTables(supabaseAdmin, targetVenueId, extraTables);
+    summary.deletedExtraTables = tblCleanup.deletedTables;
+    summary.deletedExtraGames += tblCleanup.deletedTableGames;
   }
 
   // Prune extra non-canonical commander_games on venue 1996 (keep at most 1 running game per canonical cash table 1,2,3,4,8,12)
@@ -548,7 +1210,7 @@ export async function resetClubJaqkToFactoryDefault(
     .from('commander_games')
     .select('id, venue_id, table_id, status')
     .eq('venue_id', targetVenueId)
-    .limit(200);
+    .limit(250);
   if (gamesReadErr) {
     console.warn('[clubJaqkDailyReset] games read warning:', gamesReadErr.message || gamesReadErr);
   }
@@ -567,28 +1229,15 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
   if (extraGameIds.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
-    const { error: delGsErr } = await supabaseAdmin
-      .from('commander_seats')
-      .delete()
-      .in('game_id', extraGameIds);
-    if (delGsErr) {
-      console.warn('[clubJaqkDailyReset] extra commander_seats delete warning:', delGsErr.message || delGsErr);
-    }
-    const { error: delExtraGamesErr } = await supabaseAdmin
-      .from('commander_games')
-      .delete()
-      .in('id', extraGameIds)
-      .eq('venue_id', targetVenueId);
-    if (delExtraGamesErr) {
-      console.warn('[clubJaqkDailyReset] extra games delete warning:', delExtraGamesErr.message || delExtraGamesErr);
-    } else {
-      summary.deletedExtraGames = extraGameIds.length;
-    }
+    summary.deletedExtraGames += await cleanupExtraClubJaqkGames(
+      supabaseAdmin,
+      targetVenueId,
+      extraGameIds,
+    );
   }
 
-  // Delete old checkins & non-canonical waitlist entries on venue 1996 so new-day timers & 14+ fresh waitlist rows re-seed
-  assertClubJaqkVenueOnly(targetVenueId);
+  // Clear checkins & wipe ALL non-canonical commander_waitlist rows on venue 1996 (no index-12 cap)
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const { error: clearCheckinsErr } = await supabaseAdmin
     .from('commander_checkins')
     .delete()
@@ -597,13 +1246,17 @@ export async function resetClubJaqkToFactoryDefault(
     console.warn('[clubJaqkDailyReset] checkins clear warning:', clearCheckinsErr.message || clearCheckinsErr);
   }
 
+  const effectiveCanonicalWlSeeds =
+    Array.isArray(canonicalWaitlistSeeds) && canonicalWaitlistSeeds.length > 0
+      ? canonicalWaitlistSeeds
+      : JAQK_DEFAULT_CANONICAL_WAITLIST_SEEDS;
   const canonicalWlPhones = new Set(
-    (Array.isArray(canonicalWaitlistSeeds) ? canonicalWaitlistSeeds : [])
+    effectiveCanonicalWlSeeds
       .map((s) => String(s.phone || '').trim())
       .filter(Boolean),
   );
   const canonicalWlNames = new Set(
-    (Array.isArray(canonicalWaitlistSeeds) ? canonicalWaitlistSeeds : [])
+    effectiveCanonicalWlSeeds
       .map((s) => String(s.displayName || s.name || '').trim().toLowerCase())
       .filter(Boolean),
   );
@@ -611,7 +1264,7 @@ export async function resetClubJaqkToFactoryDefault(
     .from('commander_waitlist')
     .select('id, venue_id, player_name, player_phone, status')
     .eq('venue_id', targetVenueId)
-    .limit(300);
+    .limit(1000);
   if (wlReadErr) {
     console.warn('[clubJaqkDailyReset] waitlist read warning:', wlReadErr.message || wlReadErr);
   }
@@ -636,21 +1289,23 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
   if (extraWlIds.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
-    const { error: delWlErr } = await supabaseAdmin
-      .from('commander_waitlist')
-      .delete()
-      .in('id', extraWlIds)
-      .eq('venue_id', targetVenueId);
-    if (delWlErr) {
-      console.warn('[clubJaqkDailyReset] extra waitlist delete warning:', delWlErr.message || delWlErr);
-    } else {
-      summary.deletedExtraWaitlist = extraWlIds.length;
+    for (const wlBatch of chunkIds(extraWlIds, 200)) {
+      assertClubJaqkOnlyVenueId(targetVenueId);
+      const { error: delWlErr } = await supabaseAdmin
+        .from('commander_waitlist')
+        .delete()
+        .in('id', wlBatch)
+        .eq('venue_id', targetVenueId);
+      if (delWlErr) {
+        console.warn('[clubJaqkDailyReset] extra waitlist delete warning:', delWlErr.message || delWlErr);
+      } else {
+        summary.deletedExtraWaitlist += wlBatch.length;
+      }
     }
   }
 
   // ── 4. Tournaments & Entries Cleanup (keep at most 1 row per canonical 4 daily tournaments) ─
-  assertClubJaqkVenueOnly(targetVenueId);
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const { data: allTourneysRaw, error: tourneysReadErr } = await supabaseAdmin
     .from('commander_tournaments')
     .select('id, venue_id, name, status')
@@ -660,6 +1315,7 @@ export async function resetClubJaqkToFactoryDefault(
     console.warn('[clubJaqkDailyReset] tournaments read warning:', tourneysReadErr.message || tourneysReadErr);
   }
   const retainedCanonicalTourneys = new Set();
+  const retainedTourneyIds = [];
   const extraTourneyIds = [];
   for (const tr of Array.isArray(allTourneysRaw) ? allTourneysRaw : []) {
     const tName = String(tr.name || '').trim();
@@ -677,18 +1333,25 @@ export async function resetClubJaqkToFactoryDefault(
       && !retainedCanonicalTourneys.has(tName)
     ) {
       retainedCanonicalTourneys.add(tName);
+      if (tr.id) retainedTourneyIds.push(tr.id);
     } else if (tr.id) {
       extraTourneyIds.push(tr.id);
     }
   }
   if (extraTourneyIds.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
-    const { error: delExtraEntriesErr } = await supabaseAdmin
-      .from('commander_tournament_entries')
-      .delete()
-      .in('tournament_id', extraTourneyIds);
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const [
+      { error: delExtraEntriesErr },
+      { error: nullExtraTaxTrnErr },
+    ] = await Promise.all([
+      supabaseAdmin.from('commander_tournament_entries').delete().in('tournament_id', extraTourneyIds),
+      supabaseAdmin.from('commander_tax_events').update({ tournament_id: null }).eq('venue_id', targetVenueId).in('tournament_id', extraTourneyIds),
+    ]);
     if (delExtraEntriesErr) {
       console.warn('[clubJaqkDailyReset] extra tournament_entries delete warning:', delExtraEntriesErr.message || delExtraEntriesErr);
+    }
+    if (nullExtraTaxTrnErr) {
+      console.warn('[clubJaqkDailyReset] tax_events tournament_id null warning:', nullExtraTaxTrnErr.message || nullExtraTaxTrnErr);
     }
     const { error: delExtraTourneysErr } = await supabaseAdmin
       .from('commander_tournaments')
@@ -703,7 +1366,7 @@ export async function resetClubJaqkToFactoryDefault(
   }
 
   // ── 5. Dealers, Rotations & Time Clock Refresh ────────────────────────────
-  assertClubJaqkVenueOnly(targetVenueId);
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const { data: allDealersRaw, error: dealersReadErr } = await supabaseAdmin
     .from('commander_dealers')
     .select('id, venue_id, employee_id, name, is_active')
@@ -728,7 +1391,7 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
   if (extraDealerIds.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
+    assertClubJaqkOnlyVenueId(targetVenueId);
     const { error: delDealerRotErr } = await supabaseAdmin
       .from('commander_dealer_rotations')
       .delete()
@@ -749,7 +1412,7 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
   if (canonicalDealerIds.length > 0) {
-    assertClubJaqkVenueOnly(targetVenueId);
+    assertClubJaqkOnlyVenueId(targetVenueId);
     const { error: restoreDealersErr } = await supabaseAdmin
       .from('commander_dealers')
       .update({ is_active: true, current_status: 'dealing', break_started_at: null })
@@ -761,7 +1424,7 @@ export async function resetClubJaqkToFactoryDefault(
   }
 
   // Close all open rotations on venue 1996 so syncActiveDealerRotations seeds fresh new-day open rotations
-  assertClubJaqkVenueOnly(targetVenueId);
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const { error: closeRotErr } = await supabaseAdmin
     .from('commander_dealer_rotations')
     .update({ ended_at: nowIso })
@@ -796,27 +1459,30 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
 
-  // ── 6. Secondary & Enterprise Modules Visitor-Extra Prune ─────────────────
-  assertClubJaqkVenueOnly(targetVenueId);
+  // ── 6. Secondary & Enterprise Modules Visitor-Extra Prune (Zero 42501/P0403!) ─
+  // NEVER call `.delete()` on `commander_ctr_filings` (`REVOKE DELETE` + immutable trigger `P0403`)
+  // and NEVER call `.delete()` on `commander_cashier_drawers` (`REVOKE DELETE FROM service_role`).
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const [
     { data: promosRaw, error: promosReadErr },
     { data: leaguesRaw, error: leaguesReadErr },
     { data: freerollsRaw, error: freerollsReadErr },
-    { data: ctrsRaw, error: ctrsReadErr },
     { data: cageTxRaw, error: cageTxReadErr },
     { data: drawersRaw, error: drawersReadErr },
   ] = await Promise.all([
     supabaseAdmin.from('commander_promotions').select('id, name').eq('venue_id', targetVenueId).limit(100),
     supabaseAdmin.from('commander_leagues').select('id, name').eq('venue_id', targetVenueId).limit(50),
     supabaseAdmin.from('commander_freerolls').select('id, name').eq('venue_id', targetVenueId).limit(50),
-    supabaseAdmin.from('commander_ctr_filings').select('id, player_key, business_date').eq('venue_id', targetVenueId).limit(50),
-    supabaseAdmin.from('commander_cash_transactions').select('id, idempotency_key').eq('venue_id', targetVenueId).limit(200),
-    supabaseAdmin.from('commander_cashier_drawers').select('id, business_date, status').eq('venue_id', targetVenueId).limit(50),
+    supabaseAdmin.from('commander_cash_transactions').select('id, idempotency_key').eq('venue_id', targetVenueId).limit(300),
+    supabaseAdmin
+      .from('commander_cashier_drawers')
+      .select('id, business_date, status, opening_cash, expected_cash, opened_by, staff_id')
+      .eq('venue_id', targetVenueId)
+      .limit(100),
   ]);
   if (promosReadErr) console.warn('[clubJaqkDailyReset] promotions read warning:', promosReadErr.message || promosReadErr);
   if (leaguesReadErr) console.warn('[clubJaqkDailyReset] leagues read warning:', leaguesReadErr.message || leaguesReadErr);
   if (freerollsReadErr) console.warn('[clubJaqkDailyReset] freerolls read warning:', freerollsReadErr.message || freerollsReadErr);
-  if (ctrsReadErr) console.warn('[clubJaqkDailyReset] ctr_filings read warning:', ctrsReadErr.message || ctrsReadErr);
   if (cageTxReadErr) console.warn('[clubJaqkDailyReset] cash_transactions read warning:', cageTxReadErr.message || cageTxReadErr);
   if (drawersReadErr) console.warn('[clubJaqkDailyReset] cashier_drawers read warning:', drawersReadErr.message || drawersReadErr);
 
@@ -825,6 +1491,7 @@ export async function resetClubJaqkToFactoryDefault(
     .map((p) => p.id)
     .filter(Boolean);
   if (extraPromoIds.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
     const { error: delPromoErr } = await supabaseAdmin
       .from('commander_promotions')
       .delete()
@@ -842,6 +1509,12 @@ export async function resetClubJaqkToFactoryDefault(
     .map((l) => l.id)
     .filter(Boolean);
   if (extraLeagueIds.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { error: delLsErr } = await supabaseAdmin
+      .from('commander_league_standings')
+      .delete()
+      .in('league_id', extraLeagueIds);
+    if (delLsErr) console.warn('[clubJaqkDailyReset] extra league_standings delete warning:', delLsErr.message || delLsErr);
     const { error: delLeagueErr } = await supabaseAdmin
       .from('commander_leagues')
       .delete()
@@ -855,6 +1528,27 @@ export async function resetClubJaqkToFactoryDefault(
     .map((f) => f.id)
     .filter(Boolean);
   if (extraFreerollIds.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const { data: extraQuals, error: extraQualsReadErr } = await supabaseAdmin
+      .from('commander_freeroll_qualifications')
+      .select('id')
+      .in('freeroll_id', extraFreerollIds);
+    if (extraQualsReadErr) {
+      console.warn('[clubJaqkDailyReset] extra freeroll_qualifications read warning:', extraQualsReadErr.message || extraQualsReadErr);
+    }
+    const extraQualIds = (Array.isArray(extraQuals) ? extraQuals : []).map((q) => q.id).filter(Boolean);
+    if (extraQualIds.length > 0) {
+      const { error: delFrAttErr } = await supabaseAdmin
+        .from('commander_freeroll_attendance')
+        .delete()
+        .in('qualification_id', extraQualIds);
+      if (delFrAttErr) console.warn('[clubJaqkDailyReset] extra freeroll_attendance delete warning:', delFrAttErr.message || delFrAttErr);
+    }
+    const { error: delFrQualErr } = await supabaseAdmin
+      .from('commander_freeroll_qualifications')
+      .delete()
+      .in('freeroll_id', extraFreerollIds);
+    if (delFrQualErr) console.warn('[clubJaqkDailyReset] extra freeroll_qualifications delete warning:', delFrQualErr.message || delFrQualErr);
     const { error: delFrErr } = await supabaseAdmin
       .from('commander_freerolls')
       .delete()
@@ -863,80 +1557,186 @@ export async function resetClubJaqkToFactoryDefault(
     if (delFrErr) console.warn('[clubJaqkDailyReset] extra freerolls delete warning:', delFrErr.message || delFrErr);
   }
 
-  const extraCtrIds = (Array.isArray(ctrsRaw) ? ctrsRaw : [])
-    .filter(
-      (c) =>
-        !['member:jaqk-vip-01', 'member:jaqk-vip-02'].includes(String(c.player_key || ''))
-        || String(c.business_date || '') !== todayCt,
-    )
-    .map((c) => c.id)
-    .filter(Boolean);
-  if (extraCtrIds.length > 0) {
-    const { error: delCtrErr } = await supabaseAdmin
-      .from('commander_ctr_filings')
-      .delete()
-      .in('id', extraCtrIds)
-      .eq('venue_id', targetVenueId);
-    if (delCtrErr) console.warn('[clubJaqkDailyReset] extra ctr_filings delete warning:', delCtrErr.message || delCtrErr);
-  }
-
+  // Extra cash_transactions delete with 23503 FK fallback (e.g. rows bound to commander_cashier_memberships)
   const todayCagePrefix = `jaqk-demo-cage:${todayCt}:`;
   const extraCageTxIds = (Array.isArray(cageTxRaw) ? cageTxRaw : [])
     .filter((tx) => !String(tx.idempotency_key || '').startsWith(todayCagePrefix))
     .map((tx) => tx.id)
     .filter(Boolean);
   if (extraCageTxIds.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
     const { error: delTxErr } = await supabaseAdmin
       .from('commander_cash_transactions')
       .delete()
       .in('id', extraCageTxIds)
       .eq('venue_id', targetVenueId);
-    if (delTxErr) console.warn('[clubJaqkDailyReset] extra cash_transactions delete warning:', delTxErr.message || delTxErr);
+    if (delTxErr) {
+      const isFkViolation =
+        String(delTxErr.code || '') === '23503'
+        || /foreign key|cashier_memberships/i.test(String(delTxErr.message || ''));
+      if (isFkViolation) {
+        for (const txId of extraCageTxIds) {
+          assertClubJaqkOnlyVenueId(targetVenueId);
+          const { error: singleTxErr } = await supabaseAdmin
+            .from('commander_cash_transactions')
+            .delete()
+            .eq('id', txId)
+            .eq('venue_id', targetVenueId);
+          if (singleTxErr && String(singleTxErr.code || '') !== '23503') {
+            console.warn('[clubJaqkDailyReset] fallback cash_transaction delete warning:', singleTxErr.message || singleTxErr);
+          }
+        }
+      } else {
+        console.warn('[clubJaqkDailyReset] extra cash_transactions delete warning:', delTxErr.message || delTxErr);
+      }
+    }
   }
 
-  const staleDrawerIds = (Array.isArray(drawersRaw) ? drawersRaw : [])
-    .filter((dr) => String(dr.business_date || '') !== todayCt)
-    .map((dr) => dr.id)
-    .filter(Boolean);
-  if (staleDrawerIds.length > 0) {
-    const { error: delDrErr } = await supabaseAdmin
-      .from('commander_cashier_drawers')
+  // Cashier drawers: NEVER call .delete() (`REVOKE DELETE FROM service_role`).
+  // Close extra/older drawers via valid `status = 'closed'` UPDATE while keeping/reopening 1 canonical drawer for todayCt.
+  const allDrawers = Array.isArray(drawersRaw) ? drawersRaw : [];
+  const canonicalTodayDrawer =
+    allDrawers.find(
+      (dr) =>
+        String(dr.business_date || '') === todayCt
+        && (!dr.staff_id || canonicalStaffIds.has(String(dr.staff_id))),
+    )
+    || allDrawers.find((dr) => String(dr.business_date || '') === todayCt)
+    || null;
+
+  for (const dr of allDrawers) {
+    if (!dr?.id) continue;
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    if (canonicalTodayDrawer && String(dr.id) === String(canonicalTodayDrawer.id)) {
+      if (String(dr.status || '') !== 'open') {
+        const { error: reopenDrErr } = await supabaseAdmin
+          .from('commander_cashier_drawers')
+          .update({
+            status: 'open',
+            closed_by: null,
+            closed_at: null,
+            counted_cash: null,
+            variance: null,
+            variance_note: null,
+          })
+          .eq('id', dr.id)
+          .eq('venue_id', targetVenueId);
+        if (reopenDrErr) {
+          console.warn('[clubJaqkDailyReset] reopen canonical cashier_drawer warning:', reopenDrErr.message || reopenDrErr);
+        }
+      }
+      continue;
+    }
+
+    if (String(dr.status || '') !== 'closed') {
+      const expCash = Number.isFinite(Number(dr.expected_cash))
+        ? Number(dr.expected_cash)
+        : Number.isFinite(Number(dr.opening_cash))
+          ? Number(dr.opening_cash)
+          : 25000;
+      const fallbackStaffId =
+        dr.opened_by
+        || dr.staff_id
+        || [...canonicalStaffIds][0]
+        || '19960000-0000-4000-9000-000000000002';
+      const { error: closeDrErr } = await supabaseAdmin
+        .from('commander_cashier_drawers')
+        .update({
+          status: 'closed',
+          expected_cash: expCash,
+          counted_cash: expCash,
+          variance: 0,
+          closed_by: fallbackStaffId,
+          closed_at: nowIso,
+        })
+        .eq('id', dr.id)
+        .eq('venue_id', targetVenueId);
+      if (closeDrErr) {
+        console.warn('[clubJaqkDailyReset] close extra cashier_drawer warning:', closeDrErr.message || closeDrErr);
+      }
+    }
+  }
+
+  // ── 6b. Deduplicate `commander_game_types` (6 canonical rows, zero duplicates) ─
+  await syncClubJaqkCanonicalGameTypes(supabaseAdmin, {
+    venueId: targetVenueId,
+    nowIso,
+  });
+
+  // ── 7. Extra `commander_staff` Deletion LAST (after tournaments, promotions, service_requests, incidents!) ─
+  if (extraStaffIds.length > 0) {
+    assertClubJaqkOnlyVenueId(targetVenueId);
+    const [
+      { error: nullTrnCreatedErr },
+      { error: nullPromoCreatedErr },
+      { error: nullAwardApprovedErr },
+      { error: nullCompTxApprovedErr },
+      { error: nullCompRedProcErr },
+      { error: nullCompBalFrozenErr },
+      { error: nullFrCreatedErr },
+      { error: nullCashTxProcErr },
+      { error: nullGameDealerStaffErr },
+      { error: nullDealerEmpErr },
+      { error: nullShiftCreatedErr },
+      { error: delStaffShiftsErr },
+      { error: delStaffTcErr },
+    ] = await Promise.all([
+      supabaseAdmin.from('commander_tournaments').update({ created_by: null }).eq('venue_id', targetVenueId).in('created_by', extraStaffIds),
+      supabaseAdmin.from('commander_promotions').update({ created_by: null }).eq('venue_id', targetVenueId).in('created_by', extraStaffIds),
+      supabaseAdmin.from('commander_promotion_awards').update({ approved_by: null }).eq('venue_id', targetVenueId).in('approved_by', extraStaffIds),
+      supabaseAdmin.from('commander_comp_transactions').update({ approved_by: null }).eq('venue_id', targetVenueId).in('approved_by', extraStaffIds),
+      supabaseAdmin.from('commander_comp_redemptions').update({ processed_by: null }).eq('venue_id', targetVenueId).in('processed_by', extraStaffIds),
+      supabaseAdmin.from('commander_comp_balances').update({ frozen_by: null }).eq('venue_id', targetVenueId).in('frozen_by', extraStaffIds),
+      supabaseAdmin.from('commander_freerolls').update({ created_by: null }).eq('venue_id', targetVenueId).in('created_by', extraStaffIds),
+      supabaseAdmin.from('commander_cash_transactions').update({ processed_by: null }).eq('venue_id', targetVenueId).in('processed_by', extraStaffIds),
+      supabaseAdmin.from('commander_games').update({ dealer_staff_id: null }).eq('venue_id', targetVenueId).in('dealer_staff_id', extraStaffIds),
+      supabaseAdmin.from('commander_dealers').update({ employee_id: null }).eq('venue_id', targetVenueId).in('employee_id', extraStaffIds),
+      supabaseAdmin.from('commander_staff_shifts').update({ created_by: null }).eq('venue_id', targetVenueId).in('created_by', extraStaffIds),
+      supabaseAdmin.from('commander_staff_shifts').delete().eq('venue_id', targetVenueId).in('staff_id', extraStaffIds),
+      supabaseAdmin.from('commander_time_clock').delete().eq('venue_id', targetVenueId).in('staff_id', extraStaffIds),
+    ]);
+    if (nullTrnCreatedErr) console.warn('[clubJaqkDailyReset] null tournaments.created_by warning:', nullTrnCreatedErr.message || nullTrnCreatedErr);
+    if (nullPromoCreatedErr) console.warn('[clubJaqkDailyReset] null promotions.created_by warning:', nullPromoCreatedErr.message || nullPromoCreatedErr);
+    if (nullAwardApprovedErr) console.warn('[clubJaqkDailyReset] null promotion_awards.approved_by warning:', nullAwardApprovedErr.message || nullAwardApprovedErr);
+    if (nullCompTxApprovedErr) console.warn('[clubJaqkDailyReset] null comp_transactions.approved_by warning:', nullCompTxApprovedErr.message || nullCompTxApprovedErr);
+    if (nullCompRedProcErr) console.warn('[clubJaqkDailyReset] null comp_redemptions.processed_by warning:', nullCompRedProcErr.message || nullCompRedProcErr);
+    if (nullCompBalFrozenErr) console.warn('[clubJaqkDailyReset] null comp_balances.frozen_by warning:', nullCompBalFrozenErr.message || nullCompBalFrozenErr);
+    if (nullFrCreatedErr) console.warn('[clubJaqkDailyReset] null freerolls.created_by warning:', nullFrCreatedErr.message || nullFrCreatedErr);
+    if (nullCashTxProcErr) console.warn('[clubJaqkDailyReset] null cash_transactions.processed_by warning:', nullCashTxProcErr.message || nullCashTxProcErr);
+    if (nullGameDealerStaffErr) console.warn('[clubJaqkDailyReset] null games.dealer_staff_id warning:', nullGameDealerStaffErr.message || nullGameDealerStaffErr);
+    if (nullDealerEmpErr) console.warn('[clubJaqkDailyReset] null dealers.employee_id warning:', nullDealerEmpErr.message || nullDealerEmpErr);
+    if (nullShiftCreatedErr) console.warn('[clubJaqkDailyReset] null staff_shifts.created_by warning:', nullShiftCreatedErr.message || nullShiftCreatedErr);
+    if (delStaffShiftsErr) console.warn('[clubJaqkDailyReset] extra staff_shifts cleanup warning:', delStaffShiftsErr.message || delStaffShiftsErr);
+    if (delStaffTcErr) console.warn('[clubJaqkDailyReset] extra staff time_clock cleanup warning:', delStaffTcErr.message || delStaffTcErr);
+
+    if (retainedTourneyIds.length > 0) {
+      const { error: nullEntCashierErr } = await supabaseAdmin
+        .from('commander_tournament_entries')
+        .update({ cashier_staff_id: null })
+        .in('tournament_id', retainedTourneyIds)
+        .in('cashier_staff_id', extraStaffIds);
+      if (nullEntCashierErr) {
+        console.warn('[clubJaqkDailyReset] null tournament_entries.cashier_staff_id warning:', nullEntCashierErr.message || nullEntCashierErr);
+      }
+    }
+
+    const { error: delStaffErr } = await supabaseAdmin
+      .from('commander_staff')
       .delete()
-      .in('id', staleDrawerIds)
+      .in('id', extraStaffIds)
       .eq('venue_id', targetVenueId);
-    if (delDrErr) console.warn('[clubJaqkDailyReset] stale cashier_drawers delete warning:', delDrErr.message || delDrErr);
+    if (delStaffErr) {
+      console.warn('[clubJaqkDailyReset] extra staff delete warning:', delStaffErr.message || delStaffErr);
+    } else {
+      summary.deletedExtraStaff = extraStaffIds.length;
+    }
   }
 
-  // Wipe volatile shift/service tables on venue 1996 so canonical seeders populate fresh Day-Start state
-  const [
-    { error: clrHhErr },
-    { error: clrReqErr },
-    { error: clrRunnerErr },
-    { error: clrFcErr },
-    { error: clrIncErr },
-    { error: clrHoErr },
-    { error: clrRepErr },
-  ] = await Promise.all([
-    supabaseAdmin.from('commander_high_hands').delete().eq('venue_id', targetVenueId),
-    supabaseAdmin.from('commander_service_requests').delete().eq('venue_id', targetVenueId),
-    supabaseAdmin.from('commander_chip_runner_tickets').delete().eq('venue_id', targetVenueId),
-    supabaseAdmin.from('commander_floor_calls').delete().eq('venue_id', targetVenueId),
-    supabaseAdmin.from('commander_incidents').delete().eq('venue_id', targetVenueId),
-    supabaseAdmin.from('commander_shift_handoffs').delete().eq('venue_id', targetVenueId),
-    supabaseAdmin.from('commander_player_reputation').delete().eq('venue_id', targetVenueId),
-  ]);
-  if (clrHhErr) console.warn('[clubJaqkDailyReset] high_hands clear warning:', clrHhErr.message || clrHhErr);
-  if (clrReqErr) console.warn('[clubJaqkDailyReset] service_requests clear warning:', clrReqErr.message || clrReqErr);
-  if (clrRunnerErr) console.warn('[clubJaqkDailyReset] chip_runner_tickets clear warning:', clrRunnerErr.message || clrRunnerErr);
-  if (clrFcErr) console.warn('[clubJaqkDailyReset] floor_calls clear warning:', clrFcErr.message || clrFcErr);
-  if (clrIncErr) console.warn('[clubJaqkDailyReset] incidents clear warning:', clrIncErr.message || clrIncErr);
-  if (clrHoErr) console.warn('[clubJaqkDailyReset] shift_handoffs clear warning:', clrHoErr.message || clrHoErr);
-  if (clrRepErr) console.warn('[clubJaqkDailyReset] player_reputation clear warning:', clrRepErr.message || clrRepErr);
-
-  // ── 7. Persist `last_daily_factory_reset_ct_date` & monotonic `jaqk_reset_epoch` ─
-  assertClubJaqkVenueOnly(targetVenueId);
+  // ── 8. Persist `last_daily_factory_reset_ct_date`, `gameTypes`, & monotonic `jaqk_reset_epoch` ─
+  assertClubJaqkOnlyVenueId(targetVenueId);
   const nextDesk = {
     ...meta.deskCustomization,
+    gameTypes: [...JAQK_CANONICAL_DESK_GAME_TYPES],
     last_daily_factory_reset_ct_date: todayCt,
     last_daily_factory_reset_at: nowIso,
     jaqk_reset_epoch: nextResetEpoch,
@@ -987,6 +1787,7 @@ export async function resetClubJaqkToFactoryDefault(
     }
   }
 
+  invalidateClubJaqkWarmLaunchCache();
   return summary;
 }
 
@@ -994,32 +1795,36 @@ export async function resetClubJaqkToFactoryDefault(
  * Lightweight 4-Hour Mid-Day Stale-Excess Auto-Tidy Pass strictly scoped to `venue_id = 1996`.
  * Keeps daytime visitor creations completely untouched while `< 4h` old or below high-water
  * marks, pruning ONLY `> 4h` old non-canonical extras when high-water thresholds are exceeded
- * (`> 120` members, `> 30` active waitlist entries, or `> 8` tournaments).
+ * (`> 120` members, `> 30` active waitlist entries, `> 8` tournaments, `> 20` tables, `> 12` games).
  */
 export async function tidyStaleExcessClubJaqkRecords(
   supabaseAdmin,
   {
     venueId = CLUB_JAQK_VENUE_ID,
     nowMs = Date.now(),
-    canonicalWaitlistSeeds = [],
+    canonicalWaitlistSeeds = JAQK_DEFAULT_CANONICAL_WAITLIST_SEEDS,
     maxAgeMs = JAQK_STALE_EXCESS_MAX_AGE_MS,
   } = {},
 ) {
   if (!supabaseAdmin || typeof supabaseAdmin.from !== 'function') {
     return { tidiedMembers: 0, tidiedWaitlist: 0, tidiedTournaments: 0 };
   }
-  const targetVenueId = assertClubJaqkVenueOnly(venueId);
+  const targetVenueId = assertClubJaqkOnlyVenueId(venueId);
   const cutoffMs = nowMs - Math.max(60_000, Number(maxAgeMs) || JAQK_STALE_EXCESS_MAX_AGE_MS);
 
   let tidiedMembers = 0;
   let tidiedWaitlist = 0;
   let tidiedTournaments = 0;
+  let tidiedTables = 0;
+  let tidiedGames = 0;
 
   try {
     const [
       { data: memberRows, error: mErr },
       { data: wlRows, error: wlErr },
       { data: tourneyRows, error: tErr },
+      { data: tableRows, error: tblErr },
+      { data: gameRows, error: gErr },
     ] = await Promise.all([
       supabaseAdmin
         .from('commander_members')
@@ -1037,10 +1842,22 @@ export async function tidyStaleExcessClubJaqkRecords(
         .select('id, venue_id, name, created_at, scheduled_start')
         .eq('venue_id', targetVenueId)
         .limit(120),
+      supabaseAdmin
+        .from('commander_tables')
+        .select('id, venue_id, table_number, created_at')
+        .eq('venue_id', targetVenueId)
+        .limit(150),
+      supabaseAdmin
+        .from('commander_games')
+        .select('id, venue_id, table_id, status, created_at, started_at')
+        .eq('venue_id', targetVenueId)
+        .limit(200),
     ]);
     if (mErr) console.warn('[clubJaqkMidDayTidy] members read warning:', mErr.message || mErr);
     if (wlErr) console.warn('[clubJaqkMidDayTidy] waitlist read warning:', wlErr.message || wlErr);
     if (tErr) console.warn('[clubJaqkMidDayTidy] tournaments read warning:', tErr.message || tErr);
+    if (tblErr) console.warn('[clubJaqkMidDayTidy] tables read warning:', tblErr.message || tblErr);
+    if (gErr) console.warn('[clubJaqkMidDayTidy] games read warning:', gErr.message || gErr);
 
     const members = Array.isArray(memberRows) ? memberRows : [];
     if (members.length > JAQK_HIGH_WATER_MEMBERS) {
@@ -1055,7 +1872,10 @@ export async function tidyStaleExcessClubJaqkRecords(
         .map((m) => m.id)
         .filter(Boolean);
       if (staleMemberIds.length > 0) {
-        assertClubJaqkVenueOnly(targetVenueId);
+        assertClubJaqkOnlyVenueId(targetVenueId);
+        await cleanupClubJaqkMemberDependencies(supabaseAdmin, staleMemberIds, {
+          venueId: targetVenueId,
+        });
         const { error: delMErr } = await supabaseAdmin
           .from('commander_members')
           .delete()
@@ -1069,15 +1889,61 @@ export async function tidyStaleExcessClubJaqkRecords(
       }
     }
 
+    const tables = Array.isArray(tableRows) ? tableRows : [];
+    if (tables.length > JAQK_HIGH_WATER_TABLES) {
+      const staleExtraTables = tables.filter((tbl) => {
+        if (Number(tbl.venue_id) !== targetVenueId) return false;
+        const num = Number(tbl.table_number);
+        if (Number.isInteger(num) && num >= 1 && num <= 20) return false;
+        const createdMs = Date.parse(tbl.created_at || '');
+        return Number.isFinite(createdMs) && createdMs < cutoffMs;
+      });
+      if (staleExtraTables.length > 0) {
+        const tblRes = await cleanupExtraClubJaqkTables(supabaseAdmin, targetVenueId, staleExtraTables);
+        tidiedTables = tblRes.deletedTables;
+        tidiedGames += tblRes.deletedTableGames;
+      }
+    }
+
+    const games = Array.isArray(gameRows) ? gameRows : [];
+    if (games.length > JAQK_HIGH_WATER_GAMES) {
+      const canonicalCashTblIds = new Set(
+        tables
+          .filter((t) => [1, 2, 3, 4, 8, 12].includes(Number(t.table_number)))
+          .map((t) => String(t.id)),
+      );
+      const keptRunning = new Set();
+      const staleGameIds = [];
+      for (const g of games) {
+        if (Number(g.venue_id) !== targetVenueId) continue;
+        const tId = String(g.table_id || '');
+        if (g.status === 'running' && canonicalCashTblIds.has(tId) && !keptRunning.has(tId)) {
+          keptRunning.add(tId);
+          continue;
+        }
+        const createdMs = Date.parse(g.created_at || g.started_at || '');
+        if (g.id && Number.isFinite(createdMs) && createdMs < cutoffMs) {
+          staleGameIds.push(g.id);
+        }
+      }
+      if (staleGameIds.length > 0) {
+        tidiedGames += await cleanupExtraClubJaqkGames(supabaseAdmin, targetVenueId, staleGameIds);
+      }
+    }
+
     const activeWl = Array.isArray(wlRows) ? wlRows : [];
     if (activeWl.length > JAQK_HIGH_WATER_WAITLIST) {
+      const effectiveSeeds =
+        Array.isArray(canonicalWaitlistSeeds) && canonicalWaitlistSeeds.length > 0
+          ? canonicalWaitlistSeeds
+          : JAQK_DEFAULT_CANONICAL_WAITLIST_SEEDS;
       const canonicalPhones = new Set(
-        (Array.isArray(canonicalWaitlistSeeds) ? canonicalWaitlistSeeds : [])
+        effectiveSeeds
           .map((s) => String(s.phone || '').trim())
           .filter(Boolean),
       );
       const canonicalNames = new Set(
-        (Array.isArray(canonicalWaitlistSeeds) ? canonicalWaitlistSeeds : [])
+        effectiveSeeds
           .map((s) => String(s.displayName || s.name || '').trim().toLowerCase())
           .filter(Boolean),
       );
@@ -1093,7 +1959,7 @@ export async function tidyStaleExcessClubJaqkRecords(
         .map((w) => w.id)
         .filter(Boolean);
       if (staleWlIds.length > 0) {
-        assertClubJaqkVenueOnly(targetVenueId);
+        assertClubJaqkOnlyVenueId(targetVenueId);
         const { error: delWlErr } = await supabaseAdmin
           .from('commander_waitlist')
           .delete()
@@ -1119,7 +1985,7 @@ export async function tidyStaleExcessClubJaqkRecords(
         .map((t) => t.id)
         .filter(Boolean);
       if (staleTourneyIds.length > 0) {
-        assertClubJaqkVenueOnly(targetVenueId);
+        assertClubJaqkOnlyVenueId(targetVenueId);
         const { error: delEntriesErr } = await supabaseAdmin
           .from('commander_tournament_entries')
           .delete()
@@ -1143,5 +2009,11 @@ export async function tidyStaleExcessClubJaqkRecords(
     console.warn('[clubJaqkMidDayTidy] unexpected warning:', err?.message || err);
   }
 
-  return { tidiedMembers, tidiedWaitlist, tidiedTournaments };
+  return {
+    tidiedMembers,
+    tidiedWaitlist,
+    tidiedTournaments,
+    ...(tidiedTables > 0 ? { tidiedTables } : {}),
+    ...(tidiedGames > 0 ? { tidiedGames } : {}),
+  };
 }

@@ -2671,33 +2671,6 @@ export default function MembersPage() {
                 return lookupOfflineQr(venueId, rawCode);
               }}
             />
-            {isClubJaqkDemoBrowserSession() && (
-              <div
-                data-testid="jaqk-sample-card-picker-members"
-                className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100001] max-w-[calc(100vw-24px)] rounded-xl border border-[#1054AE] bg-[#0A1829]/95 px-3.5 py-2.5 shadow-2xl flex flex-wrap items-center gap-2"
-              >
-                <span className="text-xs font-bold text-[#F2F7FF] whitespace-nowrap">1-Tap Sample Card:</span>
-                {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
-                  <SatinButton
-                    key={card.code}
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      window.dispatchEvent(
-                        new CustomEvent(HARDWARE_SCAN_EVENT, {
-                          detail: { kind: 'member_card', code: card.code, raw: card.code },
-                          cancelable: true,
-                        }),
-                      );
-                    }}
-                    className="min-h-[44px] px-3 text-xs font-semibold whitespace-nowrap"
-                  >
-                    <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
-                    {card.label} ({card.cardNumber})
-                  </SatinButton>
-                ))}
-              </div>
-            )}
           </>
         )}
         {idMatchChoice && (
