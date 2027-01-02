@@ -332,6 +332,10 @@ export default function ClubJaqkDemoLauncherPage() {
           if (payload.floor.liveTournament?.levelTimeRemaining) {
             setClockSeconds(Number(payload.floor.liveTournament.levelTimeRemaining) || 540);
           }
+          const fetchedTid = String(payload.floor.liveTournament?.id || '').trim();
+          if (fetchedTid && typeof window !== 'undefined') {
+            try { window.sessionStorage?.setItem('jaqk_live_tournament_id', fetchedTid); } catch { /* ignore */ }
+          }
         }
       } catch {
         /* Resilient fallback to DEFAULT_FLOOR_SNAPSHOT */
@@ -448,6 +452,10 @@ export default function ClubJaqkDemoLauncherPage() {
           releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
           localStorage.setItem('commander_demo_mode', 'jaqk');
           localStorage.setItem('commander_active_venue_id', '1996');
+          const launchedTid = String(data?.floor?.liveTournament?.id || '').trim();
+          if (launchedTid) {
+            window.sessionStorage.setItem('jaqk_live_tournament_id', launchedTid);
+          }
         } catch {
           /* localStorage unavailable in restricted private mode */
         }
@@ -487,6 +495,7 @@ export default function ClubJaqkDemoLauncherPage() {
         const completed = await completeCommanderLogin(data.user, data.access_token, {
           preferredVenueId: 1996,
           remember: true,
+          redirectTo: safeTarget || '/commander/dashboard',
         });
 
         if (completed !== true) {

@@ -49,6 +49,7 @@ import {
   parseRewardRules,
 } from '../../src/lib/commander/venueRewards';
 import {
+  isClubJaqkDemoBrowserSession,
   readTabProspectContext,
   readOutreachCookieToken,
   resolveRegisterProspectPrefill,
@@ -456,8 +457,12 @@ function Registration({ router }) {
       authBlob?.access_token ||
       authBlob?.currentSession?.access_token ||
       null;
+    const isDemoSandboxUser =
+      String(user?.email || '').trim().toLowerCase() === 'demo@clubjaqk.com' ||
+      user?.user_metadata?.is_demo_sandbox === true ||
+      isClubJaqkDemoBrowserSession(window.localStorage);
 
-    if (!user || !accessToken) {
+    if (!user || !accessToken || isDemoSandboxUser) {
       setPreCheckDone(true);
       return;
     }
@@ -836,17 +841,26 @@ function Registration({ router }) {
       const fetchTimeout = setTimeout(() => abortController.abort(), 30000);
 
       let sessionToken = null;
+      let isDemoSandboxUser = false;
       try {
         const blob = JSON.parse(window.localStorage.getItem('smarter-poker-auth') || '{}');
-        sessionToken =
-          blob?.session?.access_token ||
-          blob?.access_token ||
-          blob?.currentSession?.access_token ||
-          null;
+        const blobUser = blob?.user || null;
+        isDemoSandboxUser =
+          String(blobUser?.email || '').trim().toLowerCase() === 'demo@clubjaqk.com' ||
+          blobUser?.user_metadata?.is_demo_sandbox === true ||
+          isClubJaqkDemoBrowserSession(window.localStorage);
+        if (!isDemoSandboxUser) {
+          sessionToken =
+            blob?.session?.access_token ||
+            blob?.access_token ||
+            blob?.currentSession?.access_token ||
+            null;
+        }
       } catch { /* no session */ }
 
+      const effectiveExistingAccount = invited ? existingAccount : (existingAccount && !isDemoSandboxUser);
       if (invited) sessionToken = (await supabase.auth.getSession()).data.session?.access_token;
-      if (existingAccount && !sessionToken) {
+      if (effectiveExistingAccount && !sessionToken) {
         clearTimeout(fetchTimeout);
         setError('Please Sign In To Your Smarter.Poker Account First, Then Return Here To Finish Registration.');
         setLoading(false);
@@ -887,11 +901,11 @@ function Registration({ router }) {
             name: ownerName,
             email: ownerEmail,
             phone: ownerPhone,
-            password: existingAccount ? null : password,
-            phone_proof: existingAccount ? null : phoneProof,
+            password: effectiveExistingAccount ? null : password,
+            phone_proof: effectiveExistingAccount ? null : phoneProof,
           },
           selectedTier,
-          existingAccount,
+          existingAccount: effectiveExistingAccount,
           skipPayment: true,
           dpaAccepted: agreedToDpa,
           dpaVersion: '2026-12-25',
@@ -944,6 +958,35 @@ function Registration({ router }) {
       }
 
       try { sessionStorage.removeItem('commander_accounts_cache'); } catch { /* ignore */ }
+      if (!invited && isDemoSandboxUser) {
+        try {
+          window.localStorage.removeItem('commander_demo_mode');
+          const rawStaff = window.localStorage.getItem('commander_staff');
+          if (rawStaff) {
+            const parsedStaff = JSON.parse(rawStaff);
+            if (
+              Number(parsedStaff?.venue_id) === 1996 &&
+              (parsedStaff?.is_demo === true ||
+                String(parsedStaff?.email || '').trim().toLowerCase() === 'demo@clubjaqk.com')
+            ) {
+              window.localStorage.removeItem('commander_staff');
+            }
+          }
+          if (window.localStorage.getItem('commander_active_venue_id') === '1996') {
+            window.localStorage.removeItem('commander_active_venue_id');
+          }
+          const rawAuth = window.localStorage.getItem('smarter-poker-auth');
+          if (rawAuth) {
+            const parsedAuth = JSON.parse(rawAuth);
+            if (
+              String(parsedAuth?.user?.email || '').trim().toLowerCase() === 'demo@clubjaqk.com' ||
+              parsedAuth?.user?.user_metadata?.is_demo_sandbox === true
+            ) {
+              window.localStorage.removeItem('smarter-poker-auth');
+            }
+          }
+        } catch { /* ignore */ }
+      }
 
       setRegistrationResult(data);
       setStep(4);

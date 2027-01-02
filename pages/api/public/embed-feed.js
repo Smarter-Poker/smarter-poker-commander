@@ -514,26 +514,36 @@ export default async function handler(req, res) {
           .gte('created_at', lookbackIso)
           .limit(500),
         // Active / in-flight tournaments (including multi-day Day-2 events started >24h ago)
-        supabase
-          .from('commander_tournaments')
-          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, settings')
-          .eq('venue_id', venueId)
-          .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-          .is('settings->>test_batch', null)
-          .in('status', ['running', 'paused', 'final_table'])
-          .order('scheduled_start', { ascending: true })
-          .limit(25),
+        (() => {
+          let tq = supabase
+            .from('commander_tournaments')
+            .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, broadcast_to_smarter, settings')
+            .eq('venue_id', venueId);
+          if (venueId !== 1996) {
+            tq = tq.or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true');
+          }
+          return tq
+            .is('settings->>test_batch', null)
+            .in('status', ['running', 'paused', 'final_table'])
+            .order('scheduled_start', { ascending: true })
+            .limit(25);
+        })(),
         // Upcoming / registration tournaments within lookback window
-        supabase
-          .from('commander_tournaments')
-          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, settings')
-          .eq('venue_id', venueId)
-          .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-          .is('settings->>test_batch', null)
-          .in('status', ['scheduled', 'registration'])
-          .gte('scheduled_start', lookbackIso)
-          .order('scheduled_start', { ascending: true })
-          .limit(25),
+        (() => {
+          let tq = supabase
+            .from('commander_tournaments')
+            .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, broadcast_to_smarter, settings')
+            .eq('venue_id', venueId);
+          if (venueId !== 1996) {
+            tq = tq.or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true');
+          }
+          return tq
+            .is('settings->>test_batch', null)
+            .in('status', ['scheduled', 'registration'])
+            .gte('scheduled_start', lookbackIso)
+            .order('scheduled_start', { ascending: true })
+            .limit(25);
+        })(),
         supabase
           .from('commander_promotions')
           .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, start_time, end_time, days_of_week, is_featured, is_active, status, settings')
@@ -606,7 +616,7 @@ export default async function handler(req, res) {
       if (outcome.kind !== 'ok') {
         return { kind: 'lookup_failure', outcome };
       }
-      if (!isPublicVenueRow(venue)) {
+      if (!isPublicVenueRow(venue) && !(Number(venue?.id) === 1996 && venue?.canonical_venue_id == null)) {
         return {
           status: 404,
           publicCache: false,
@@ -635,8 +645,9 @@ export default async function handler(req, res) {
 
       const tournamentById = new Map();
       for (const t of [...(liveTournaments || []), ...(upcomingTournaments || [])]) {
-        if (!isPublicTournamentRow(t)) continue;
-        const pubTournament = stripTournamentInternalFields(t);
+        if (!isPublicTournamentRow(t, { allowClubJaqkSampleVenue: Number(venue?.id) === 1996 })) continue;
+        const { broadcast_to_smarter: _broadcast, ...tRest } = t;
+        const pubTournament = stripTournamentInternalFields(tRest);
         const key = pubTournament.id != null ? String(pubTournament.id) : `${pubTournament.name || ''}:${pubTournament.scheduled_start || ''}`;
         if (!tournamentById.has(key)) tournamentById.set(key, pubTournament);
       }

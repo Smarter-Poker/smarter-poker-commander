@@ -34,6 +34,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { mainBankCash } from '../../../src/lib/commander/cashierDrawers';
 import { DRAWER_ROW_COLUMNS, drawerCashNow, readDrawers } from '../../../src/lib/commander/cashierDrawersRead';
 import { readCashierIdempotencyKey, resolveVerifiedActor } from '../cashier';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_CASH = 10000000;
@@ -264,6 +265,21 @@ export default async function handler(req, res) {
     if (denyUnlessRole(res, actor, CASHIER_ROLES, 'Cashier Drawers')) return undefined;
     const db = getSupabase();
     const action = req.body?.action;
+    if (
+      action === 'close'
+      && (isClubJaqkProtectedDemoMutation(req, actor, venueId)
+        || isClubJaqkProtectedDemoMutation(req, staff, venueId))
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_PROTECTED',
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Closing The Shared 24/7 Sample Cage Drawer Is Disabled In Demo Mode.',
+        },
+      });
+    }
     if (action === 'open') return await openDrawer(req, res, { db, venueId, actor });
     if (!Object.hasOwn(ACTIONS, String(action))) return refuse(res, 400, 'VALIDATION_ERROR', 'Unknown Drawer Action');
     const drawerId = String(req.body?.drawer_id || '');

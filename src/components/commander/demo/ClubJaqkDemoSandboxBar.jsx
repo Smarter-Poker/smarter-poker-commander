@@ -53,6 +53,7 @@ import {
   hasExplicitJaqkDemoParam,
   isJaqkDeepLinkInFlight,
   normalizeJaqkRolePersona,
+  peekPendingJaqkDeepLink,
   readTabJaqkDemoRole,
   resolveDemoSurfaceTarget,
   runJaqkDeepLinkAutoSignIn,
@@ -358,6 +359,22 @@ export function buildCloneRoomLeadPayload({
       : [];
   const cleanSurfaces = mergeExploredDemoSurfaces(rawSurfaces, null, 12);
 
+  const resolvedCity = prefill.city || activeCtx?.city || null;
+  const resolvedState = prefill.state || activeCtx?.state || null;
+  const resolvedTables = prefill.pokerTables || (activeCtx?.pokerTables ? String(activeCtx.pokerTables) : '');
+  const parsedVenueId = Number(activeCtx?.venueId);
+  const resolvedVenueId =
+    Number.isInteger(parsedVenueId) && parsedVenueId > 0 && parsedVenueId !== JAQK_VENUE_ID
+      ? parsedVenueId
+      : null;
+  const explicitRawVert =
+    typeof prospectCtx?.vertical === 'string' && prospectCtx.vertical.trim()
+      ? prospectCtx.vertical.trim()
+      : '';
+  const resolvedVertical =
+    explicitRawVert
+    || (activeCtx?.vertical && activeCtx.vertical !== 'poker_clubs' ? activeCtx.vertical : '');
+
   return {
     ok: true,
     payload: {
@@ -367,6 +384,11 @@ export function buildCloneRoomLeadPayload({
       role_persona: normalizeJaqkRolePersona(rolePersona, 'owner'),
       explored_surfaces: cleanSurfaces,
       outreach_token: prefill.outreachToken || null,
+      ...(resolvedCity ? { city: resolvedCity } : {}),
+      ...(resolvedState ? { state: resolvedState } : {}),
+      ...(resolvedTables ? { table_count: resolvedTables } : {}),
+      ...(resolvedVenueId ? { venue_id: resolvedVenueId } : {}),
+      ...(resolvedVertical ? { vertical: resolvedVertical } : {}),
     },
   };
 }
@@ -518,7 +540,14 @@ const DEMO_SURFACES = Object.freeze([
 export function evaluateDemoBarVisibility(pathname) {
   if (typeof window === 'undefined') return false;
   if (!pathname || !pathname.startsWith('/commander')) return false;
-  if (pathname === '/commander/login' || pathname === '/commander/demo') return false;
+  if (
+    pathname === '/commander/login'
+    || pathname === '/commander/demo'
+    || pathname === '/commander/register'
+    || pathname === '/commander/onboarding'
+  ) {
+    return false;
+  }
 
   const staff = readStaffSession();
   if (!staff || Number(staff.venue_id) !== JAQK_VENUE_ID) return false;
@@ -656,10 +685,18 @@ export default function ClubJaqkDemoSandboxBar() {
   // (including device/tablet/TV/kiosk routes that do not redirect to `/commander/login`)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (router.pathname === '/commander/login' || router.pathname === '/commander/demo') return;
+    if (
+      router.pathname === '/commander/login'
+      || router.pathname === '/commander/demo'
+      || router.pathname === '/commander/register'
+      || router.pathname === '/commander/onboarding'
+    ) {
+      return;
+    }
     const hasQueryTrigger =
       hasExplicitJaqkDemoParam(window.location.search)
-      || hasExplicitJaqkDemoParam(router.query);
+      || hasExplicitJaqkDemoParam(router.query)
+      || Boolean(peekPendingJaqkDeepLink());
     if (!hasQueryTrigger) return;
 
     let cancelled = false;
@@ -930,11 +967,34 @@ export default function ClubJaqkDemoSandboxBar() {
     setRolePersona(saved);
   }, []);
 
+  const resolveLiveTournamentId = useCallback(async () => {
+    if (liveTournamentId) return liveTournamentId;
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = String(window.sessionStorage?.getItem('jaqk_live_tournament_id') || '').trim();
+        if (cached) {
+          setLiveTournamentId(cached);
+          return cached;
+        }
+      } catch { /* ignore */ }
+    }
+    try {
+      const r = await fetch('/api/commander/demo/jaqk-status');
+      const payload = r.ok ? await r.json().catch(() => null) : null;
+      const tid = String(payload?.floor?.liveTournament?.id || '').trim();
+      if (tid) {
+        setLiveTournamentId(tid);
+        if (typeof window !== 'undefined') {
+          try { window.sessionStorage?.setItem('jaqk_live_tournament_id', tid); } catch { /* ignore */ }
+        }
+        return tid;
+      }
+    } catch { /* ignore */ }
+    return '';
+  }, [liveTournamentId]);
+
   const handleTryLiveAction = useCallback(async () => {
     const cfg = getJaqkRolePersonaConfig(rolePersona);
-    const activeClockTvHref = liveTournamentId
-      ? `/commander/tournaments/${liveTournamentId}/clock-display`
-      : '/commander/displays';
 
     if (cfg.actionKind === 'preview_ztape') {
       dispatchJaqkVirtualPrintPreview({
@@ -956,13 +1016,17 @@ export default function ClubJaqkDemoSandboxBar() {
       return;
     }
     if (cfg.actionKind === 'clock_tv') {
+      const resolvedTid = liveTournamentId || await resolveLiveTournamentId();
+      const activeClockTvHref = resolvedTid
+        ? `/commander/tournaments/${resolvedTid}/clock-display`
+        : '/commander/displays';
       router.push(activeClockTvHref).catch(() => {});
       return;
     }
     if (cfg.actionHref) {
       router.push(cfg.actionHref).catch(() => {});
     }
-  }, [rolePersona, liveTournamentId, router]);
+  }, [rolePersona, liveTournamentId, resolveLiveTournamentId, router]);
 
   const handleVirtualBrowserPrint = useCallback(() => {
     if (!virtualPreview?.html || typeof document === 'undefined') return;
@@ -1030,6 +1094,7 @@ export default function ClubJaqkDemoSandboxBar() {
         ...(activeCtx || {}),
         organizationName: built.payload.venue_name,
         ...(built.payload.email ? { email: built.payload.email } : {}),
+        ...(built.payload.phone ? { phone: built.payload.phone } : {}),
         ...(built.payload.outreach_token ? { outreachToken: built.payload.outreach_token } : {}),
       };
 
@@ -1404,6 +1469,14 @@ export default function ClubJaqkDemoSandboxBar() {
         return;
       }
 
+      const resetTid = String(data?.floor?.liveTournament?.id || data?.liveTournament?.id || '').trim();
+      if (resetTid) {
+        setLiveTournamentId(resetTid);
+        if (typeof window !== 'undefined') {
+          try { window.sessionStorage?.setItem('jaqk_live_tournament_id', resetTid); } catch { /* ignore */ }
+        }
+      }
+
       setToastMsg('Sample Floor Reset To 6 Cash Games, Active Waitlist, And Live Clock');
       setTimeout(() => {
         if (typeof window !== 'undefined') {
@@ -1571,6 +1644,18 @@ export default function ClubJaqkDemoSandboxBar() {
                     key={key}
                     href={href}
                     {...(testId ? { 'data-testid': testId } : {})}
+                    onClick={
+                      (isTdConsole || isClockTv) && !liveTournamentId
+                        ? async (ev) => {
+                            ev.preventDefault();
+                            const resolvedTid = await resolveLiveTournamentId();
+                            const dest = isTdConsole
+                              ? (resolvedTid ? `/commander/td/${resolvedTid}` : '/commander/tournament-controls')
+                              : (resolvedTid ? `/commander/tournaments/${resolvedTid}/clock-display` : '/commander/displays');
+                            router.push(dest).catch(() => {});
+                          }
+                        : undefined
+                    }
                     className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
                       isActive
                         ? 'border-blue-400 bg-blue-500/20 text-white'

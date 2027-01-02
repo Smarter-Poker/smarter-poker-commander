@@ -16,6 +16,7 @@ import { sanitizePauseReason } from '../../../src/lib/commander/announcementVoic
 import { applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
 import { isStaleWrite } from '../../../src/lib/commander/dbErrors';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 const BULK_CLOCK_ROLES = ['owner', 'manager', 'floor', 'td', 'director'];
 const VALID_ACTIONS = new Set(['pause_all', 'resume_all', 'sync_break']);
@@ -67,6 +68,17 @@ async function handler(req, res) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Action Must Be pause_all, resume_all, Or sync_break' },
+      });
+    }
+    if (isClubJaqkProtectedDemoMutation(req, staff, staff.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_PROTECTED',
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Bulk Room-Wide Tournament Clock Override Is Disabled In Shared 24/7 Demo Mode.',
+        },
       });
     }
 

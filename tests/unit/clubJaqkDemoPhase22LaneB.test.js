@@ -80,6 +80,7 @@ import TabletSeatScanModal from '../../src/components/commander/tablets/TabletSe
 import ClubJaqkDemoSandboxBar, {
   buildCloneRoomLeadPayload,
   buildSampleJaqkZTapeHtml,
+  evaluateDemoBarVisibility,
   orderDemoSurfacesForPersona,
   parseCloneRoomContact,
   sanitizeCloneRoomRegisterHref,
@@ -712,5 +713,150 @@ describe('Phase 22 Lane B: Club JAQK Universal Deep-Link, Virtual Print, Tablet 
     const dict = JSON.parse(readRepo('src/lib/commander/i18n/staff-es.json'));
     const missing = missingSpanish(dict, spanishUiFiles);
     expect(missing.map((m) => `${m.file}:${m.line} ${m.text}`)).toEqual([]);
+  });
+
+  it('Phase 23 #259, #261, #262 & #263: register demo hijack guard, sandbox bar exclusion, full prospect clone forwarding, Dan explicit-link immunity, cold device hold, and instant TD clock resolution', async () => {
+    // #259: Sandbox bar hides on /commander/register and /commander/onboarding even with an active demo session
+    seedDemoBrowserSession();
+    expect(evaluateDemoBarVisibility('/commander/dashboard')).toBe(true);
+    expect(evaluateDemoBarVisibility('/commander/register')).toBe(false);
+    expect(evaluateDemoBarVisibility('/commander/onboarding')).toBe(false);
+    expect(evaluateDemoBarVisibility('/commander/login')).toBe(false);
+    expect(evaluateDemoBarVisibility('/commander/demo')).toBe(false);
+
+    const registerSrc = readRepo('pages/commander/register.js');
+    expect(registerSrc).toContain('isDemoSandboxUser');
+    expect(registerSrc).toContain('if (!user || !accessToken || isDemoSandboxUser)');
+    expect(registerSrc).toContain("window.localStorage.removeItem('commander_demo_mode')");
+
+    // #261: buildCloneRoomLeadPayload forwards city, state, table_count, venue_id (!== 1996), and vertical
+    const fullClonePayload = buildCloneRoomLeadPayload({
+      venueName: 'Windy City Charity Poker',
+      contact: '(312) 640-7788',
+      rolePersona: 'td',
+      prospectCtx: {
+        organizationName: 'Windy City Charity Poker',
+        city: 'Chicago',
+        state: 'IL',
+        pokerTables: 14,
+        venueId: 2411,
+        vertical: 'charity',
+        outreachToken: 'ao_0123456789abcdef0123456789ab',
+      },
+    });
+    expect(fullClonePayload).toEqual({
+      ok: true,
+      payload: {
+        venue_name: 'Windy City Charity Poker',
+        email: null,
+        phone: '+13126407788',
+        role_persona: 'td',
+        explored_surfaces: [],
+        outreach_token: 'ao_0123456789abcdef0123456789ab',
+        city: 'Chicago',
+        state: 'IL',
+        table_count: '14',
+        venue_id: 2411,
+        vertical: 'charity',
+      },
+    });
+    // Excludes venue_id = 1996 from clone lead payload
+    const jaqkVidClone = buildCloneRoomLeadPayload({
+      venueName: 'Austin Social Club',
+      contact: 'owner@austinsocial.com',
+      prospectCtx: { venueId: 1996, city: 'Austin', state: 'TX' },
+    });
+    expect(jaqkVidClone.payload.venue_id).toBeUndefined();
+
+    // #262: Dan's real owner session is ALWAYS immune even when explicitDemoRequested is true
+    expect(
+      shouldBlockRealOwnerHijack({
+        staff: {
+          user_id: '47965354-0e56-43ef-931c-ddaab82af765',
+          venue_id: 1996,
+          role: 'owner',
+          email: 'daniel@bekavactrading.com',
+          sig: 'sig',
+          session_ts: Date.now(),
+        },
+        explicitDemoRequested: true,
+      }),
+    ).toBe(true);
+    // Other club owners still allow explicit ?demo=jaqk exploration
+    expect(
+      shouldBlockRealOwnerHijack({
+        staff: {
+          user_id: 'other-owner-uuid',
+          venue_id: 1828,
+          role: 'owner',
+          email: 'gm@otherclub.com',
+          sig: 'sig',
+          session_ts: Date.now(),
+        },
+        explicitDemoRequested: true,
+      }),
+    ).toBe(false);
+
+    for (const rel of [
+      'pages/commander/cashier.js',
+      'pages/commander/tablet/[tableNumber].js',
+      'pages/commander/kiosk.js',
+    ]) {
+      expect(readRepo(rel)).toContain('/[?&]demo=jaqk(?:&|$)/i.test(window.location.search)');
+    }
+    expect(readRepo('pages/commander/demo.js')).toContain("redirectTo: safeTarget || '/commander/dashboard'");
+
+    // #263: runJaqkDeepLinkAutoSignIn stores liveTournament.id & TD Try Live Action resolves jaqk-status on demand
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    await runJaqkDeepLinkAutoSignIn({
+      currentUrl: '/commander/tournaments?demo=jaqk&role=td',
+      routerQuery: { demo: 'jaqk', role: 'td' },
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          access_token: 'jaqk-td-jwt',
+          user: { id: DEMO_STAFF_SESSION.user_id, email: 'demo@clubjaqk.com' },
+          floor: { liveTournament: { id: 'live-tourney-uuid-1996' } },
+        }),
+      }),
+      loadSupabaseClient: async () => ({ auth: { setSession: vi.fn() } }),
+      completeLoginFn: async () => true,
+    });
+    expect(window.sessionStorage.getItem('jaqk_live_tournament_id')).toBe('live-tourney-uuid-1996');
+
+    // On-demand fallback when jaqk_live_tournament_id is not yet in sessionStorage on initial click
+    window.sessionStorage.removeItem('jaqk_live_tournament_id');
+    seedDemoBrowserSession();
+    window.sessionStorage.setItem(JAQK_DEMO_ROLE_SESSION_KEY, 'td');
+    let callCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/commander/demo/jaqk-status')) {
+          callCount += 1;
+          // First mount call returns empty so liveTournamentId starts empty; on-demand click resolves it!
+          if (callCount === 1) {
+            return { ok: true, json: async () => ({ floor: {} }) };
+          }
+          return {
+            ok: true,
+            json: async () => ({ floor: { liveTournament: { id: 'on-demand-tourney-777' } } }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }),
+    );
+
+    render(React.createElement(ClubJaqkDemoSandboxBar));
+    const tdTryBtn = await screen.findByTestId('jaqk-try-live-action-btn');
+    expect(tdTryBtn.textContent).toContain('Open Live Clock TV');
+    fireEvent.click(tdTryBtn);
+    await waitFor(() => {
+      expect(routerPushMock).toHaveBeenCalledWith(
+        '/commander/tournaments/on-demand-tourney-777/clock-display',
+      );
+    });
   });
 });

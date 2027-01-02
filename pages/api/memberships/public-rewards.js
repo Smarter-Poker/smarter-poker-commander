@@ -128,12 +128,13 @@ export default async function handler(req, res) {
     const db = getSupabase();
 
     const [{ data: venueRow, error: venueErr }, { data: rulesRow, error: rulesErr }] = await Promise.all([
-      db.from('poker_venues').select('id, name, city, state, is_active').eq('id', venueId).maybeSingle(),
+      db.from('poker_venues').select('id, name, city, state, is_active, canonical_venue_id').eq('id', venueId).maybeSingle(),
       db.from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle(),
     ]);
     if (venueErr) throw venueErr;
     if (rulesErr) throw rulesErr;
-    if (!venueRow || venueRow.is_active === false) {
+    const isJaqkDirectVenue = Number(venueRow?.id) === 1996 && venueRow?.canonical_venue_id == null;
+    if (!venueRow || (venueRow.is_active === false && !isJaqkDirectVenue) || venueRow.canonical_venue_id != null) {
       return res.status(404).json({ success: false, error: 'Venue Not Found' });
     }
 

@@ -19,6 +19,7 @@ import { DEVICE_CREDENTIAL_HEADER, checkDeviceCredential } from '../../../src/li
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 export const MENU_CATEGORIES = Object.freeze([
   'Beverages',
@@ -311,6 +312,20 @@ async function handlePatch(req, res, staff) {
   }
 
   if (denyCrossVenue(res, staff, existing, 'Service Menu Item')) return;
+  if (
+    body.is_available === false
+    && isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)
+  ) {
+    return res.status(403).json({
+      success: false,
+      code: 'DEMO_PROTECTED',
+      demo_protected: true,
+      error: {
+        code: 'DEMO_PROTECTED',
+        message: 'Sample Tableside Menu Items Cannot Be Marked Unavailable In Shared 24/7 Demo Mode.',
+      },
+    });
+  }
 
   const updates = {};
 
@@ -439,6 +454,17 @@ async function handleDelete(req, res, staff) {
   }
 
   if (denyCrossVenue(res, staff, existing, 'Service Menu Item')) return;
+  if (isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)) {
+    return res.status(403).json({
+      success: false,
+      code: 'DEMO_PROTECTED',
+      demo_protected: true,
+      error: {
+        code: 'DEMO_PROTECTED',
+        message: 'Sample Tableside Menu Items Cannot Be Deleted In Shared 24/7 Demo Mode.',
+      },
+    });
+  }
 
   const { error: delErr } = await getSupabase()
     .from('commander_service_menu_items')

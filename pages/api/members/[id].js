@@ -244,7 +244,7 @@ export default async function handler(req, res) {
     // Venue ownership: the member must belong to the caller's venue.
     const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_members')
-      .select('id, venue_id, user_id, time_balance_minutes, date_of_birth, id_number, id_type, id_expiry, membership_status, membership_tier, notes, first_name, last_name')
+      .select('id, venue_id, member_number, user_id, time_balance_minutes, date_of_birth, id_number, id_type, id_expiry, membership_status, membership_tier, notes, first_name, last_name')
       .eq('id', id)
       .maybeSingle();
 
@@ -392,6 +392,25 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
 
   const body = req.body || {};
   const updates = {};
+
+  if (
+    (isClubJaqkProtectedDemoMutation(req, actorStaff, existingMember.venue_id)
+      || isClubJaqkProtectedDemoMutation(req, terminalStaff, existingMember.venue_id))
+    && /^JAQK-000/i.test(String(existingMember.member_number || '').trim())
+    && (
+      (body.membership_status !== undefined
+        && String(body.membership_status || '').trim().toLowerCase() !== 'active')
+      || body.membership_active === false
+      || /\[(?:SELF_EXCLUSION|REVOKED_QR):/i.test(String(body.notes || ''))
+    )
+  ) {
+    return res.status(403).json({
+      success: false,
+      code: 'DEMO_PROTECTED',
+      demo_protected: true,
+      error: 'Canonical Club JAQK Sample Members Cannot Be Banned, Suspended, Or Deactivated In Shared 24/7 Demo Mode.',
+    });
+  }
 
   if ((body.time_balance_delta !== undefined || body.membership_expires !== undefined)
     && !hasRole(actorStaff, PAID_FIELD_ROLES)) {

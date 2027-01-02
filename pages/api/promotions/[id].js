@@ -20,6 +20,7 @@ import {
   nextUpdatedAt,
   sendConcurrentModification,
 } from '../../../src/lib/commander/optimisticConcurrency';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -185,6 +186,19 @@ async function updatePromotion(req, res, id, staff) {
       finalUpdates.status = finalUpdates.is_active ? 'active' : 'paused';
     }
 
+    if (
+      (finalUpdates.is_active === false
+        || (finalUpdates.status !== undefined && finalUpdates.status !== 'active'))
+      && isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_PROTECTED',
+        demo_protected: true,
+        error: 'Sample Floor Promotions Cannot Be Deactivated In Shared 24/7 Demo Mode.',
+      });
+    }
+
     finalUpdates.updated_at = nextUpdatedAt(existing.updated_at);
 
     let updateQuery = getSupabase()
@@ -260,6 +274,14 @@ async function deletePromotion(req, res, id, staff) {
     }
 
     if (denyCrossVenue(res, staff, existing, 'Promotion')) return;
+    if (isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_PROTECTED',
+        demo_protected: true,
+        error: 'Sample Floor Promotions Cannot Be Deleted In Shared 24/7 Demo Mode.',
+      });
+    }
 
     if (!canDo(staff, 'promotion.delete')) {
       return res.status(403).json({

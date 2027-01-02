@@ -66,7 +66,7 @@ export async function readTvWaitlistSettings(db, venueId) {
         id: venue.data.id,
         ...venueDisplayBrand({ ...venue.data, club_logo_url: row.club_logo_url }, venueId),
         timezone: timeZone,
-        public_waitlist_available: hasPublicWaitlist(venue.data),
+        public_waitlist_available: hasPublicWaitlist(venue.data) || (Number(venue.data.id) === 1996 && venue.data.canonical_venue_id == null),
       },
       show_player_names_on_display: row.show_player_names_on_display === true,
       auto_refresh_interval: row.auto_refresh_interval,

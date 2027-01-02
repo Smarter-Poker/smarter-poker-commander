@@ -526,7 +526,7 @@ export const JAQK_MANAGER_PERMISSIONS = Object.freeze({
 });
 
 export const JAQK_CASH_GAME_SPECS = Object.freeze([
-  { preferredTable: 1, game_type: 'nlh', stakes: '1/2', min_buyin: 100, max_buyin: 300, max_players: 9, current_players: 9 },
+  { preferredTable: 1, game_type: 'nlh', stakes: '1/2', min_buyin: 100, max_buyin: 300, max_players: 9, current_players: 8 },
   { preferredTable: 2, game_type: 'nlh', stakes: '1/3', min_buyin: 100, max_buyin: 500, max_players: 9, current_players: 8 },
   { preferredTable: 3, game_type: 'nlh', stakes: '2/5', min_buyin: 300, max_buyin: 1500, max_players: 9, current_players: 9 },
   { preferredTable: 4, game_type: 'plo', stakes: '1/2/5', min_buyin: 200, max_buyin: 1000, max_players: 9, current_players: 8 },
@@ -574,15 +574,15 @@ export const JAQK_SAMPLE_FINAL_PAYOUTS = Object.freeze([
 
 const WAITLIST_SEED_PLAYERS = Object.freeze([
   { name: 'Jordan Mercer', game_type: 'nlh', stakes: '1/2', phone: '+15559001001', signup_method: 'kiosk', status: 'called', wait: 0 },
-  { name: 'Samantha Reyes', game_type: 'nlh', stakes: '1/3', phone: '+15559001002', signup_method: 'app', status: 'called', wait: 0 },
+  { name: 'Samantha Reyes', game_type: 'nlh', stakes: '1/2', phone: '+15559001002', signup_method: 'app', status: 'called', wait: 0 },
   { name: 'Derek Holloway', game_type: 'nlh', stakes: '1/2', phone: '+15559001003', signup_method: 'kiosk', status: 'waiting', wait: 8 },
   { name: 'Trevor Chen', game_type: 'nlh', stakes: '1/2', phone: '+15559001004', signup_method: 'app', status: 'waiting', wait: 15 },
   { name: 'Nadia Kowalski', game_type: 'nlh', stakes: '1/2', phone: '+15559001005', signup_method: 'walk_in', status: 'waiting', wait: 22 },
   { name: 'Malik Henderson', game_type: 'nlh', stakes: '1/2', phone: '+15559001006', signup_method: 'kiosk', status: 'waiting', wait: 30 },
-  { name: 'Lauren Callahan', game_type: 'nlh', stakes: '1/3', phone: '+15559001007', signup_method: 'app', status: 'waiting', wait: 10 },
-  { name: 'Victor Alvarez', game_type: 'nlh', stakes: '1/3', phone: '+15559001008', signup_method: 'kiosk', status: 'waiting', wait: 18 },
-  { name: 'Brandon Cho', game_type: 'nlh', stakes: '1/3', phone: '+15559001009', signup_method: 'staff', status: 'waiting', wait: 25 },
-  { name: 'Hannah Sterling', game_type: 'nlh', stakes: '1/3', phone: '+15559001010', signup_method: 'app', status: 'waiting', wait: 32 },
+  { name: 'Lauren Callahan', game_type: 'nlh', stakes: '1/2', phone: '+15559001007', signup_method: 'app', status: 'waiting', wait: 10 },
+  { name: 'Victor Alvarez', game_type: 'nlh', stakes: '1/2', phone: '+15559001008', signup_method: 'kiosk', status: 'waiting', wait: 18 },
+  { name: 'Brandon Cho', game_type: 'nlh', stakes: '1/2', phone: '+15559001009', signup_method: 'staff', status: 'waiting', wait: 25 },
+  { name: 'Hannah Sterling', game_type: 'nlh', stakes: '1/2', phone: '+15559001010', signup_method: 'app', status: 'waiting', wait: 32 },
   { name: 'Gabriel Morales', game_type: 'nlh', stakes: '2/5', phone: '+15559001011', signup_method: 'app', status: 'waiting', wait: 12 },
   { name: 'Avery Lindqvist', game_type: 'nlh', stakes: '2/5', phone: '+15559001012', signup_method: 'kiosk', status: 'waiting', wait: 20 },
   { name: 'Damon Pritchard', game_type: 'nlh', stakes: '2/5', phone: '+15559001013', signup_method: 'walk_in', status: 'waiting', wait: 28 },
@@ -1014,7 +1014,10 @@ function selectTournamentTables(tables, excludedTableIds, count = 3, preferredNu
 }
 
 function computeBreathingPlayerCount(basePlayers, maxPlayers, breathBucket, slotIndex) {
-  const cap = Math.min(9, Math.max(7, Number(maxPlayers) || 9));
+  const rawCap = Math.min(9, Math.max(7, Number(maxPlayers) || 9));
+  // Cap Main Table 1 (slotIndex === 0) at 8 of 9 seats so Seat 9 stays open
+  // and /commander/must-move always shows an actionable Ready Move from Feeder Table 2 -> Main Table 1.
+  const cap = slotIndex === 0 ? Math.min(8, rawCap) : rawCap;
   const floor = 7;
   const span = cap - floor + 1;
   const offset = (breathBucket + slotIndex * 2 + (Number(basePlayers) || 8)) % span;
@@ -1125,7 +1128,7 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
   try {
     const { data: memberRows, error: memberReadErr } = await supabaseAdmin
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email')
+      .select('id, venue_id, member_number, first_name, last_name, email, notes')
       .eq('venue_id', venueId)
       .limit(400);
     if (memberReadErr) {
@@ -1163,15 +1166,37 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
           console.warn('[clubJaqkDemo24x7] member seed warning:', seedMembersErr.message || seedMembersErr);
         }
       }
-      // Guarantee canonical QR codes on the 3 sample player cards used by 1-tap scanner pickers
+      // Guarantee canonical QR codes & self-heal any [REVOKED_QR:...] tags on JAQK-00001..00003
       for (const canonicalSeed of JAQK_SEED_MEMBERS.slice(0, 3)) {
         const existingCard = survivingMembers.find((m) => String(m.member_number || '') === canonicalSeed.member_number);
         if (existingCard?.id) {
-          const { error: fixQrErr } = await supabaseAdmin
+          const rawNotes = typeof existingCard.notes === 'string' ? existingCard.notes : '';
+          const cleanedNotes = rawNotes
+            .replace(/\[REVOKED_QR:[^\]]+\]/gi, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim() || null;
+          let { error: fixQrErr } = await supabaseAdmin
             .from('commander_members')
-            .update({ qr_code: canonicalSeed.qr_code, membership_status: 'active' })
+            .update({
+              qr_code: canonicalSeed.qr_code,
+              membership_status: 'active',
+              notes: cleanedNotes,
+              previous_qr_codes: [],
+            })
             .eq('id', existingCard.id)
             .eq('venue_id', JAQK_VENUE_ID);
+          if (fixQrErr && String(fixQrErr.code || '') === '42703') {
+            const retryQr = await supabaseAdmin
+              .from('commander_members')
+              .update({
+                qr_code: canonicalSeed.qr_code,
+                membership_status: 'active',
+                notes: cleanedNotes,
+              })
+              .eq('id', existingCard.id)
+              .eq('venue_id', JAQK_VENUE_ID);
+            fixQrErr = retryQr.error;
+          }
           if (fixQrErr) {
             console.warn('[clubJaqkDemo24x7] canonical sample card qr sync warning:', fixQrErr.message || fixQrErr);
           }
@@ -1257,7 +1282,10 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
   return { deletedMembers, deletedWaitlist, deletedTournaments, renamedStaff };
 }
 
-async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, nowIso, managerStaffId }) {
+async function ensureClubJaqkOpenBusinessDay(
+  supabaseAdmin,
+  { nowDate, nowMs, nowIso, managerStaffId, cashMemberPool = [] },
+) {
   try {
     const todayChicago = formatChicagoDateKey(nowDate);
     const { data: existingSettings, error: readErr } = await supabaseAdmin
@@ -1298,12 +1326,184 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
         && Object.keys(baseTc.revoked_table_versions).length > 0),
     );
 
+    const hasVaultState = Boolean(
+      baseTc.vault_state
+      && typeof baseTc.vault_state === 'object'
+      && !Array.isArray(baseTc.vault_state)
+      && Number(baseTc.vault_state.cash_bills_usd) > 0,
+    );
+    const hasPlayerMarkers = Array.isArray(baseTc.player_markers) && baseTc.player_markers.length >= 2;
+    const hasChipFills = Array.isArray(baseTc.chip_fills) && baseTc.chip_fills.length >= 2;
+    const existingTcq = Array.isArray(baseDesk.table_change_queue) ? baseDesk.table_change_queue : [];
+    const hasTableChangeQueue = existingTcq.some(
+      (r) => r && typeof r === 'object' && String(r.status || 'waiting').toLowerCase() === 'waiting',
+    );
+
+    const formatPoolName = (m, fbIdx) => {
+      if (m && typeof m === 'object') {
+        const full = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+        if (full) return full;
+      }
+      const fb = JAQK_SEED_MEMBERS[fbIdx % JAQK_SEED_MEMBERS.length];
+      return `${fb.first_name} ${fb.last_name}`;
+    };
+
     const freshOpenedIso = new Date(nowMs - 90 * 60 * 1000).toISOString();
+    const vip1 = cashMemberPool[0] || null;
+    const vip2 = cashMemberPool[2] || null;
+    const tcMember1 = cashMemberPool[9] || cashMemberPool[8] || null;
+    const tcMember2 = cashMemberPool[26] || cashMemberPool[25] || null;
+
     const nextTc = {
       ...baseTc,
       room_status: 'open',
       revoked_device_ids: {},
       revoked_table_versions: {},
+      vault_state: hasVaultState
+        ? baseTc.vault_state
+        : {
+            chip_counts: { '1': 5000, '5': 8000, '25': 4000, '100': 1500, '500': 400, '1000': 50, '5000': 10 },
+            cash_bills_usd: 125000,
+            updated_at: freshOpenedIso,
+            updated_by: JAQK_DEMO_DISPLAY_NAME,
+            note: 'Verified Cage Vault Opening Rack And Cash Float',
+          },
+      player_markers: hasPlayerMarkers
+        ? baseTc.player_markers
+        : [
+            {
+              id: buildDeterministicUuid(199611),
+              marker_number: 'MRK-901A',
+              venue_id: JAQK_VENUE_ID,
+              member_id: vip1?.id || null,
+              member_link: vip1?.id ? 'verified' : 'unlinked',
+              player_name: formatPoolName(vip1, 0),
+              member_limit_usd: 10000,
+              server_policy_limit_usd: 10000,
+              credit_limit_override: false,
+              amount_usd: 3000,
+              repaid_usd: 1000,
+              remaining_usd: 2000,
+              status: 'active',
+              business_date: todayChicago,
+              issued_at: new Date(nowMs - 110 * 60 * 1000).toISOString(),
+              issued_by: 'Patrick Callahan',
+              paid_at: null,
+              updated_at: nowIso,
+              requires_manager_pin: true,
+              manager_pin_verified: true,
+              manager_pin_actor: JAQK_DEMO_DISPLAY_NAME,
+              manager_pin_staff_id: managerStaffId || null,
+              note: 'Table 12 High-Limit NLH Cage Marker',
+              repayments: [
+                {
+                  id: buildDeterministicUuid(199612),
+                  amount_usd: 1000,
+                  payment_method: 'chips',
+                  business_date: todayChicago,
+                  recorded_by: 'Patrick Callahan',
+                  recorded_at: new Date(nowMs - 40 * 60 * 1000).toISOString(),
+                  note: 'Partial Chip Repayment At Main Cage',
+                },
+              ],
+            },
+            {
+              id: buildDeterministicUuid(199613),
+              marker_number: 'MRK-902B',
+              venue_id: JAQK_VENUE_ID,
+              member_id: vip2?.id || null,
+              member_link: vip2?.id ? 'verified' : 'unlinked',
+              player_name: formatPoolName(vip2, 2),
+              member_limit_usd: 5000,
+              server_policy_limit_usd: 5000,
+              credit_limit_override: false,
+              amount_usd: 2000,
+              repaid_usd: 2000,
+              remaining_usd: 0,
+              status: 'paid',
+              business_date: todayChicago,
+              issued_at: new Date(nowMs - 160 * 60 * 1000).toISOString(),
+              issued_by: 'Patrick Callahan',
+              paid_at: new Date(nowMs - 55 * 60 * 1000).toISOString(),
+              updated_at: nowIso,
+              requires_manager_pin: false,
+              manager_pin_verified: false,
+              manager_pin_actor: null,
+              manager_pin_staff_id: null,
+              note: 'Table 8 PLO Cage Marker Settled In Full',
+              repayments: [
+                {
+                  id: buildDeterministicUuid(199614),
+                  amount_usd: 2000,
+                  payment_method: 'cash',
+                  business_date: todayChicago,
+                  recorded_by: 'Patrick Callahan',
+                  recorded_at: new Date(nowMs - 55 * 60 * 1000).toISOString(),
+                  note: 'Settled In Full At Cage Window 1',
+                },
+              ],
+            },
+          ],
+      chip_fills: hasChipFills
+        ? baseTc.chip_fills
+        : [
+            {
+              id: buildDeterministicUuid(199621),
+              ticket_number: 'FILL-19A1',
+              venue_id: JAQK_VENUE_ID,
+              ticket_type: 'table_fill',
+              table_number: 3,
+              seat_number: null,
+              player_name: null,
+              runner_name: 'Lisa Chen',
+              amount: 2500,
+              chips_breakdown: { '5': 200, '25': 60 },
+              note: 'Table 3 ($2/$5 NLH) Dealer Tray Replenishment',
+              status: 'in_transit',
+              requires_co_sign: true,
+              co_sign_verified: false,
+              co_sign_actor: null,
+              requested_by: 'Patrick Callahan',
+              requested_by_id: managerStaffId || null,
+              created_at: new Date(nowMs - 18 * 60 * 1000).toISOString(),
+              updated_at: new Date(nowMs - 8 * 60 * 1000).toISOString(),
+              updated_by: 'Lisa Chen',
+              history: [
+                { at: new Date(nowMs - 18 * 60 * 1000).toISOString(), from: null, to: 'requested', actor: 'Patrick Callahan' },
+                { at: new Date(nowMs - 12 * 60 * 1000).toISOString(), from: 'requested', to: 'dispatched', actor: 'Patrick Callahan' },
+                { at: new Date(nowMs - 8 * 60 * 1000).toISOString(), from: 'dispatched', to: 'in_transit', actor: 'Lisa Chen' },
+              ],
+            },
+            {
+              id: buildDeterministicUuid(199622),
+              ticket_number: 'FILL-19B2',
+              venue_id: JAQK_VENUE_ID,
+              ticket_type: 'table_fill',
+              table_number: 1,
+              seat_number: null,
+              player_name: null,
+              runner_name: 'Lisa Chen',
+              amount: 800,
+              chips_breakdown: { '1': 300, '5': 100 },
+              note: 'Table 1 ($1/$2 NLH) White And Red Tray Fill',
+              status: 'verified_signed',
+              requires_co_sign: false,
+              co_sign_verified: false,
+              co_sign_actor: null,
+              authorized_by: JAQK_DEMO_DISPLAY_NAME,
+              requested_by: 'Patrick Callahan',
+              requested_by_id: managerStaffId || null,
+              created_at: new Date(nowMs - 85 * 60 * 1000).toISOString(),
+              updated_at: new Date(nowMs - 72 * 60 * 1000).toISOString(),
+              updated_by: JAQK_DEMO_DISPLAY_NAME,
+              history: [
+                { at: new Date(nowMs - 85 * 60 * 1000).toISOString(), from: null, to: 'requested', actor: 'Patrick Callahan' },
+                { at: new Date(nowMs - 78 * 60 * 1000).toISOString(), from: 'requested', to: 'dispatched', actor: 'Patrick Callahan' },
+                { at: new Date(nowMs - 75 * 60 * 1000).toISOString(), from: 'dispatched', to: 'in_transit', actor: 'Lisa Chen' },
+                { at: new Date(nowMs - 72 * 60 * 1000).toISOString(), from: 'in_transit', to: 'verified_signed', actor: JAQK_DEMO_DISPLAY_NAME },
+              ],
+            },
+          ],
       last_open_day: needsOpenRefresh
         ? {
             business_date: todayChicago,
@@ -1337,6 +1537,41 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
     const nextDesk = {
       ...baseDesk,
       tc_config: nextTc,
+      table_change_queue: hasTableChangeQueue
+        ? existingTcq
+        : [
+            {
+              id: buildDeterministicUuid(199601),
+              player_name: formatPoolName(tcMember1, 9),
+              member_id: tcMember1?.id || null,
+              from_table: 2,
+              to_table: 3,
+              game_type: 'NLH',
+              stakes: '2/5',
+              notes: 'Move Up From $1/$2 Feeder To Table 3 ($2/$5 NLH Main)',
+              status: 'waiting',
+              priority: 1,
+              created_at: new Date(nowMs - 24 * 60 * 1000).toISOString(),
+              updated_at: nowIso,
+              created_by_staff_id: managerStaffId || null,
+            },
+            {
+              id: buildDeterministicUuid(199602),
+              player_name: formatPoolName(tcMember2, 26),
+              member_id: tcMember2?.id || null,
+              from_table: 4,
+              to_table: 8,
+              game_type: 'PLO',
+              stakes: '2/5/10',
+              notes: 'Transfer From Table 4 ($1/$2/$5 PLO) To Table 8 ($2/$5/$10 PLO)',
+              status: 'waiting',
+              priority: 2,
+              created_at: new Date(nowMs - 14 * 60 * 1000).toISOString(),
+              updated_at: nowIso,
+              created_by_staff_id: managerStaffId || null,
+            },
+            ...existingTcq,
+          ],
       tickerMessage: cleanTicker,
       ...(String(baseDesk.dismissed_floor_alerts_updated_by || '').toUpperCase().includes('BEKAVAC')
         ? { dismissed_floor_alerts_updated_by: JAQK_DEMO_DISPLAY_NAME }
@@ -1349,6 +1584,10 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
       && existingSettings.show_player_names_on_display === true
       && !needsOpenRefresh
       && !hasRevokedDevices
+      && hasVaultState
+      && hasPlayerMarkers
+      && hasChipFills
+      && hasTableChangeQueue
       && cleanTicker === rawTicker
     ) {
       return;
@@ -2279,7 +2518,7 @@ async function ensureDailyCageTransactions(
     const recentCutoffIso = new Date(nowMs - 14 * 3600 * 1000).toISOString();
     const { data: recentTxRaw, error: txReadErr } = await supabaseAdmin
       .from('commander_cash_transactions')
-      .select('id, idempotency_key')
+      .select('id, idempotency_key, amount')
       .eq('venue_id', JAQK_VENUE_ID)
       .gte('created_at', recentCutoffIso)
       .limit(40);
@@ -2287,33 +2526,69 @@ async function ensureDailyCageTransactions(
       console.warn('[clubJaqkDemo24x7] daily cage read warning:', txReadErr.message || txReadErr);
     }
     const recentTx = Array.isArray(recentTxRaw) ? recentTxRaw : [];
-    if (recentTx.length >= 10) return;
+    const byIdemKey = new Map(
+      recentTx
+        .filter((t) => Boolean(t.idempotency_key))
+        .map((t) => [String(t.idempotency_key), t]),
+    );
+    const existingKeys = new Set(byIdemKey.keys());
 
-    const existingKeys = new Set(recentTx.map((t) => String(t.idempotency_key || '')).filter(Boolean));
+    // Keep exact 12 daily cage transactions while ensuring slots 05 & 09 form two $5,900 ($11,800 aggregate)
+    // cash buy-ins for VIP member #2 so CageComplianceDrawer (title31.js) renders live CTR + MTL alerts.
     const specs = [
-      { slot: '01', type: 'buy_in', amount: 500, table_number: 2, seat_number: 1, minsAgo: 175 },
-      { slot: '02', type: 'buy_in', amount: 1500, table_number: 3, seat_number: 2, minsAgo: 162 },
-      { slot: '03', type: 'buy_in', amount: 1000, table_number: 4, seat_number: 3, minsAgo: 148 },
-      { slot: '04', type: 'buy_in', amount: 2500, table_number: 8, seat_number: 1, minsAgo: 135 },
-      { slot: '05', type: 'buy_in', amount: 5000, table_number: 12, seat_number: 2, minsAgo: 120 },
-      { slot: '06', type: 'add_on', amount: 1000, table_number: 3, seat_number: 5, minsAgo: 104 },
-      { slot: '07', type: 'time_purchase', amount: 165, table_number: 1, seat_number: 4, minsAgo: 92 },
-      { slot: '08', type: 'cash_out', amount: 1420, table_number: 2, seat_number: 6, minsAgo: 78 },
-      { slot: '09', type: 'buy_in', amount: 3000, table_number: 12, seat_number: 4, minsAgo: 64 },
-      { slot: '10', type: 'membership', amount: 45, table_number: 1, seat_number: 2, minsAgo: 49 },
-      { slot: '11', type: 'cash_out', amount: 2395, table_number: 4, seat_number: 2, minsAgo: 31 },
-      { slot: '12', type: 'buy_in', amount: 1500, table_number: 3, seat_number: 7, minsAgo: 16 },
+      { slot: '01', type: 'buy_in', amount: 500, table_number: 2, seat_number: 1, minsAgo: 175, memberIdx: 0 },
+      { slot: '02', type: 'buy_in', amount: 1500, table_number: 3, seat_number: 2, minsAgo: 162, memberIdx: 2 },
+      { slot: '03', type: 'buy_in', amount: 1000, table_number: 4, seat_number: 3, minsAgo: 148, memberIdx: 3 },
+      { slot: '04', type: 'buy_in', amount: 2500, table_number: 8, seat_number: 1, minsAgo: 135, memberIdx: 4 },
+      { slot: '05', type: 'buy_in', amount: 5900, table_number: 12, seat_number: 5, minsAgo: 120, memberIdx: 1 },
+      { slot: '06', type: 'add_on', amount: 1000, table_number: 3, seat_number: 5, minsAgo: 104, memberIdx: 6 },
+      { slot: '07', type: 'time_purchase', amount: 165, table_number: 1, seat_number: 4, minsAgo: 92, memberIdx: 7 },
+      { slot: '08', type: 'cash_out', amount: 1420, table_number: 2, seat_number: 6, minsAgo: 78, memberIdx: 8 },
+      { slot: '09', type: 'buy_in', amount: 5900, table_number: 12, seat_number: 5, minsAgo: 22, memberIdx: 1 },
+      { slot: '10', type: 'membership', amount: 45, table_number: 1, seat_number: 2, minsAgo: 49, memberIdx: 10 },
+      { slot: '11', type: 'cash_out', amount: 2395, table_number: 4, seat_number: 2, minsAgo: 31, memberIdx: 11 },
+      { slot: '12', type: 'buy_in', amount: 1500, table_number: 3, seat_number: 7, minsAgo: 16, memberIdx: 12 },
     ];
+
+    for (const ctrSlot of ['05', '09']) {
+      const existingRow = byIdemKey.get(`jaqk-demo-cage:${todayChicago}:${ctrSlot}`);
+      if (existingRow?.id && Number(existingRow.amount) !== 5900) {
+        const vipMember = cashMemberPool[1 % Math.max(1, cashMemberPool.length)];
+        const vipName = vipMember
+          ? `${vipMember.first_name || ''} ${vipMember.last_name || ''}`.trim()
+          : `${JAQK_SEED_MEMBERS[1].first_name} ${JAQK_SEED_MEMBERS[1].last_name}`;
+        const vipTag = await resolveMemberCashTag(supabaseAdmin, JAQK_VENUE_ID, {
+          memberId: vipMember?.id || null,
+        }).catch(() => '');
+        const { error: ctrTxUpdErr } = await supabaseAdmin
+          .from('commander_cash_transactions')
+          .update({
+            player_name: vipName,
+            type: 'buy_in',
+            amount: 5900,
+            chip_count: 5900,
+            notes: placeMemberTag('Club JAQK Live Floor Session', vipTag),
+          })
+          .eq('id', existingRow.id)
+          .eq('venue_id', JAQK_VENUE_ID);
+        if (ctrTxUpdErr) {
+          console.warn('[clubJaqkDemo24x7] ctr cage tx upgrade warning:', ctrTxUpdErr.message || ctrTxUpdErr);
+        }
+      }
+    }
+
+    if (recentTx.length >= 12) return;
 
     const toInsert = [];
     for (let idx = 0; idx < specs.length; idx += 1) {
       const sp = specs[idx];
       const idemKey = `jaqk-demo-cage:${todayChicago}:${sp.slot}`;
       if (existingKeys.has(idemKey)) continue;
-      const member = cashMemberPool[idx % cashMemberPool.length];
+      const mIdx = sp.memberIdx !== undefined ? sp.memberIdx : idx;
+      const member = cashMemberPool[mIdx % cashMemberPool.length];
       const playerName = member
         ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
-        : JAQK_SEED_MEMBERS[idx].first_name + ' ' + JAQK_SEED_MEMBERS[idx].last_name;
+        : JAQK_SEED_MEMBERS[mIdx].first_name + ' ' + JAQK_SEED_MEMBERS[mIdx].last_name;
       const memberTag = await resolveMemberCashTag(supabaseAdmin, JAQK_VENUE_ID, {
         memberId: member?.id || null,
       }).catch(() => '');
@@ -2480,6 +2755,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
     nowMs,
     nowIso,
     managerStaffId: managerStaff?.id || null,
+    cashMemberPool,
   });
 
   // Ensure standard floor tables exist (6 cash tables + 5 tournament tables = 11 minimum)
@@ -2769,6 +3045,20 @@ export async function runClubJaqk24x7FloorHeartbeat(
             console.warn('[clubJaqkDemo24x7] expire called waitlist warning:', expireWlErr.message || expireWlErr);
           }
           continue;
+        }
+      }
+      if (String(row.game_type || '').toLowerCase() === 'nlh' && String(row.stakes || '').trim() === '1/3') {
+        const healedGameId = gameIdFor('nlh', '1/2');
+        const { error: healStakesErr } = await supabaseAdmin
+          .from('commander_waitlist')
+          .update({ stakes: '1/2', game_id: healedGameId })
+          .eq('id', row.id)
+          .eq('venue_id', JAQK_VENUE_ID);
+        if (healStakesErr) {
+          console.warn('[clubJaqkDemo24x7] heal 1/3 waitlist stakes warning:', healStakesErr.message || healStakesErr);
+        } else {
+          row.stakes = '1/2';
+          row.game_id = healedGameId;
         }
       }
       kept.push(row);

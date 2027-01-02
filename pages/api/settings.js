@@ -67,7 +67,7 @@ import {
   sanitizeRequiredWaiverVersion,
   sanitizeClubBylawsText,
 } from '../../src/lib/commander/waiverVersionGate';
-import { isClubJaqkDemoStaff } from '../../src/lib/commander/clubJaqkDemo24x7';
+import { isClubJaqkDemoStaff, isClubJaqkProtectedDemoMutation } from '../../src/lib/commander/clubJaqkDemo24x7';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
@@ -1588,10 +1588,11 @@ export default async function handler(req, res) {
             && (typeof req.query.venue_id !== 'string' || req.query.venue_id !== String(staff.venue_id))) {
           return res.status(409).json({ success: false, error: 'Club Changed. Reload Before Saving' });
         }
-        if (isClubJaqkDemoStaff(staff)) {
+        if (isClubJaqkDemoStaff(staff) || isClubJaqkProtectedDemoMutation(req, staff, staff.venue_id)) {
           if (updates.room_open === false || updates.hard_stop_enabled === true || updates.security_gate_enabled === true) {
             return res.status(403).json({
               success: false,
+              code: 'DEMO_PROTECTED',
               demo_protected: true,
               error: 'Room Shutdown And Security Gate Lockout Are Disabled In 24/7 Sample Mode',
             });
@@ -1606,8 +1607,35 @@ export default async function handler(req, res) {
           ) {
             return res.status(403).json({
               success: false,
+              code: 'DEMO_PROTECTED',
               demo_protected: true,
               error: 'Shared Sample PINs, Club Codes, And External Messaging Channels Are Locked In Sample Mode',
+            });
+          }
+          const incomingProfileTz =
+            updates.venue_profile && typeof updates.venue_profile === 'object'
+              ? updates.venue_profile.timezone
+              : undefined;
+          const incomingWaiverRequired =
+            updates.desk_customization?.id_security?.require_waiver_on_enroll === true
+            || updates.id_security?.require_waiver_on_enroll === true
+            || (updates.required_waiver_version !== undefined
+              && updates.required_waiver_version !== null
+              && String(updates.required_waiver_version).trim() !== '');
+          if (
+            updates.show_player_names_on_display === false
+            || updates.venue_timezone !== undefined
+            || updates.timezone !== undefined
+            || (incomingProfileTz !== undefined && String(incomingProfileTz || '').trim() !== 'America/Chicago')
+            || updates.day_rollover_hour !== undefined
+            || updates.business_day_rollover_hour !== undefined
+            || incomingWaiverRequired
+          ) {
+            return res.status(403).json({
+              success: false,
+              code: 'DEMO_PROTECTED',
+              demo_protected: true,
+              error: 'Display Name Visibility, Venue Timezone, Rollover Hour, And Mandatory Waiver Lockouts Are Protected In 24/7 Sample Mode',
             });
           }
         }

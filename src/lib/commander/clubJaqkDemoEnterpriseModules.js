@@ -499,7 +499,7 @@ async function syncServiceMenuRequestsAndRewards(
         subtotal_cents: 3500,
         comp_deducted_cents: 1500,
         cash_due_cents: 2000,
-        kds_status: 'prepping',
+        kds_status: 'preparing',
         acknowledged_at: new Date(nowMs - 11 * 60 * 1000).toISOString(),
         prep_started_at: new Date(nowMs - 9 * 60 * 1000).toISOString(),
         created_at: new Date(nowMs - 12 * 60 * 1000).toISOString(),
@@ -602,6 +602,47 @@ async function syncServiceMenuRequestsAndRewards(
       if (rewInsErr) {
         console.warn('[clubJaqkEnterprise] reward_store_items insert warning:', rewInsErr.message || rewInsErr);
       }
+    }
+  }
+
+  // 4. commander_venue_reward_rules (Club JAQK Players Club earned rewards + public ladder)
+  const { data: existingRules, error: rulesReadErr } = await supabaseAdmin
+    .from('commander_venue_reward_rules')
+    .select('venue_id, enabled, store_enabled, publish_on_public_page')
+    .eq('venue_id', JAQK_ENTERPRISE_VENUE_ID)
+    .maybeSingle();
+  if (rulesReadErr) {
+    console.warn('[clubJaqkEnterprise] venue_reward_rules read warning:', rulesReadErr.message || rulesReadErr);
+  }
+  if (
+    !existingRules
+    || existingRules.enabled !== true
+    || existingRules.store_enabled !== true
+    || existingRules.publish_on_public_page !== true
+  ) {
+    const { error: rulesUpsertErr } = await supabaseAdmin
+      .from('commander_venue_reward_rules')
+      .upsert(
+        {
+          venue_id: JAQK_ENTERPRISE_VENUE_ID,
+          enabled: true,
+          store_enabled: true,
+          publish_on_public_page: true,
+          program_name: 'Club JAQK Players Club',
+          points_per_hour: 15,
+          points_per_tournament: 50,
+          gold_points: 150,
+          platinum_points: 500,
+          vip_points: 1200,
+          tier_count: 4,
+          tier5_points: 2500,
+          changed_by_name: JAQK_DEMO_DISPLAY_NAME,
+          changed_via: 'loyalty',
+        },
+        { onConflict: 'venue_id' },
+      );
+    if (rulesUpsertErr) {
+      console.warn('[clubJaqkEnterprise] venue_reward_rules upsert warning:', rulesUpsertErr.message || rulesUpsertErr);
     }
   }
 }
@@ -748,7 +789,7 @@ async function syncWaitlistSeatCalledTimersAndTournamentPayoutLadders(
 
 async function syncCageVaultFrontMoneyLockersAndBoxes(
   supabaseAdmin,
-  { todayChicago, nowMs, nowIso, memberPool, managerStaffId, cashierStaffId },
+  { todayChicago, nowMs, nowIso, memberPool, managerStaffId, cashierStaffId, floorStaffId },
 ) {
   const actorStaffId =
     cashierStaffId && UUID_RE.test(String(cashierStaffId))
@@ -1086,6 +1127,108 @@ async function syncCageVaultFrontMoneyLockersAndBoxes(
       }
     }
   }
+
+  // 5. commander_chip_runner_tickets (3 rows: requested, picked_up, delivered)
+  const { data: existingRunnersRaw, error: runnerReadErr } = await supabaseAdmin
+    .from('commander_chip_runner_tickets')
+    .select('id, status, idempotency_key')
+    .eq('venue_id', JAQK_ENTERPRISE_VENUE_ID)
+    .limit(15);
+  if (runnerReadErr) {
+    console.warn('[clubJaqkEnterprise] chip_runner_tickets read warning:', runnerReadErr.message || runnerReadErr);
+  }
+  const existingRunners = Array.isArray(existingRunnersRaw) ? existingRunnersRaw : [];
+  if (existingRunners.length < 3) {
+    const existingRunnerKeys = new Set(
+      existingRunners.map((r) => String(r.idempotency_key || '')).filter(Boolean),
+    );
+    const runnerStaffUuid =
+      floorStaffId && UUID_RE.test(String(floorStaffId))
+        ? floorStaffId
+        : dualStaffId || actorStaffId;
+    const runnerSpecs = [
+      {
+        idemKey: `jaqk-runner:${todayChicago}:01`,
+        table_number: 1,
+        seat_number: 3,
+        memberIdx: 0,
+        amount_dollars: 500,
+        status: 'requested',
+        minsAgo: 6,
+        notes: 'Table 1 Seat 3 Red-Chip Reload Requested',
+      },
+      {
+        idemKey: `jaqk-runner:${todayChicago}:02`,
+        table_number: 3,
+        seat_number: 2,
+        memberIdx: 2,
+        amount_dollars: 1500,
+        status: 'picked_up',
+        minsAgo: 18,
+        notes: 'Table 3 Seat 2 Green-Chip Cash Pickup Verified',
+      },
+      {
+        idemKey: `jaqk-runner:${todayChicago}:03`,
+        table_number: 12,
+        seat_number: 1,
+        memberIdx: 4,
+        amount_dollars: 3000,
+        status: 'delivered',
+        minsAgo: 44,
+        notes: 'Table 12 High-Limit Black-Chip Reload Delivered',
+      },
+    ];
+    const runnerInserts = [];
+    for (const sp of runnerSpecs) {
+      if (existingRunnerKeys.has(sp.idemKey)) continue;
+      const m = memberPool[sp.memberIdx] || null;
+      const validMemberId = m?.id && UUID_RE.test(String(m.id)) ? m.id : null;
+      const reqAtIso = new Date(nowMs - sp.minsAgo * 60 * 1000).toISOString();
+      const pickedAtIso =
+        sp.status === 'picked_up' || sp.status === 'delivered'
+          ? new Date(nowMs - (sp.minsAgo - 3) * 60 * 1000).toISOString()
+          : null;
+      const filledAtIso =
+        sp.status === 'delivered'
+          ? new Date(nowMs - (sp.minsAgo - 6) * 60 * 1000).toISOString()
+          : null;
+      const deliveredAtIso =
+        sp.status === 'delivered'
+          ? new Date(nowMs - (sp.minsAgo - 9) * 60 * 1000).toISOString()
+          : null;
+      runnerInserts.push({
+        venue_id: JAQK_ENTERPRISE_VENUE_ID,
+        table_number: sp.table_number,
+        seat_number: sp.seat_number,
+        member_id: validMemberId,
+        player_name: formatMemberFullName(m, sp.memberIdx),
+        amount_dollars: sp.amount_dollars,
+        currency: 'USD',
+        status: sp.status,
+        requested_by: actorStaffId,
+        requested_at: reqAtIso,
+        runner_staff_id: pickedAtIso ? runnerStaffUuid : null,
+        runner_name: pickedAtIso ? 'Lisa Chen' : null,
+        picked_up_at: pickedAtIso,
+        cage_staff_id: filledAtIso ? actorStaffId : null,
+        cage_filled_at: filledAtIso,
+        delivered_confirmed_by: deliveredAtIso ? runnerStaffUuid : null,
+        delivered_at: deliveredAtIso,
+        idempotency_key: sp.idemKey,
+        notes: sp.notes,
+        created_at: reqAtIso,
+        updated_at: nowIso,
+      });
+    }
+    if (runnerInserts.length > 0) {
+      const { error: runnerInsErr } = await supabaseAdmin
+        .from('commander_chip_runner_tickets')
+        .insert(runnerInserts);
+      if (runnerInsErr) {
+        console.warn('[clubJaqkEnterprise] chip_runner_tickets insert warning:', runnerInsErr.message || runnerInsErr);
+      }
+    }
+  }
 }
 
 async function syncMustMoveChainAndInterestPools(
@@ -1368,7 +1511,15 @@ async function syncMustMoveChainAndInterestPools(
 
 async function syncClockPresetsAndVenueReviews(
   supabaseAdmin,
-  { todayChicago, nowMs, nowIso },
+  {
+    todayChicago,
+    nowMs,
+    nowIso,
+    memberPool = [],
+    managerStaffId = null,
+    floorStaffId = null,
+    cashierStaffId = null,
+  },
 ) {
   // 1. commander_clock_presets (3 switchable presets, 1 default)
   const { data: existingPresetsRaw, error: presetReadErr } = await supabaseAdmin
@@ -1659,6 +1810,69 @@ async function syncClockPresetsAndVenueReviews(
       }
     }
   }
+
+  // 3. commander_player_reputation (8 staff-verified member reputation rows, zero "Test"/"Sample" words)
+  const reviewerUuid =
+    [managerStaffId, floorStaffId, cashierStaffId]
+      .map((id) => String(id || '').trim())
+      .find((id) => UUID_RE.test(id)) || null;
+  const validRepMembers = (Array.isArray(memberPool) ? memberPool : []).filter(
+    (m) => m?.id && UUID_RE.test(String(m.id)),
+  );
+  if (reviewerUuid && validRepMembers.length > 0) {
+    const { data: existingRepRaw, error: repReadErr } = await supabaseAdmin
+      .from('commander_player_reputation')
+      .select('id, member_id')
+      .eq('venue_id', JAQK_ENTERPRISE_VENUE_ID)
+      .limit(20);
+    if (repReadErr) {
+      console.warn('[clubJaqkEnterprise] player_reputation read warning:', repReadErr.message || repReadErr);
+    }
+    const existingRep = Array.isArray(existingRepRaw) ? existingRepRaw : [];
+    if (existingRep.length < 6) {
+      const existingRepMemberIds = new Set(
+        existingRep.map((r) => String(r.member_id || '')).filter(Boolean),
+      );
+      const repComments = [
+        'Prompt Seat Check-In On Text Call, Courteous Table Presence, And Clean Action Announcements.',
+        'Regular High-Limit NLH Patron, Consistently On Time For Must-Move Transfers And Respectful To Dealers.',
+        'Smooth Cage Front-Money Settlements, Clear Verbal Bet Sizing, And Welcoming Attitude Toward New Players.',
+        'Dependable Evening PLO Lineup Regular, Zero Slow-Roll Complaints And Fast Blind Posting.',
+        'Exemplary Tournament And Cash Etiquette, Protects Hole Cards Properly And Keeps Game Pace Brisk.',
+        'Reliable Mobile Waitlist Check-Ins, Respectful Floor Ruling Conduct, And Great Table Camaraderie.',
+        'Longtime VIP Cardholder, Prompt Time-Seat Renewals And Positive Sportsmanship In Deep Pots.',
+        'Consistent Action Player, Attentive During Dealer Pushes And Helpful With Table Chip Change.',
+      ];
+      const repToInsert = [];
+      for (let idx = 0; idx < validRepMembers.length && existingRep.length + repToInsert.length < 8; idx += 1) {
+        const m = validRepMembers[idx];
+        if (existingRepMemberIds.has(String(m.id))) continue;
+        existingRepMemberIds.add(String(m.id));
+        repToInsert.push({
+          venue_id: JAQK_ENTERPRISE_VENUE_ID,
+          player_id: m.id,
+          member_id: m.id,
+          reviewer_id: reviewerUuid,
+          reviewer_type: 'staff',
+          reliability: 5,
+          sportsmanship: 5,
+          etiquette: 5,
+          communication: 5,
+          context: 'cash_game',
+          comment: repComments[repToInsert.length % repComments.length],
+          created_at: new Date(nowMs - (repToInsert.length + 1) * 3600 * 1000).toISOString(),
+        });
+      }
+      if (repToInsert.length > 0) {
+        const { error: repInsErr } = await supabaseAdmin
+          .from('commander_player_reputation')
+          .insert(repToInsert);
+        if (repInsErr) {
+          console.warn('[clubJaqkEnterprise] player_reputation insert warning:', repInsErr.message || repInsErr);
+        }
+      }
+    }
+  }
 }
 
 async function syncTokeSettlementsBlindCountsAndCtrFiling(
@@ -1773,7 +1987,7 @@ async function syncTokeSettlementsBlindCountsAndCtrFiling(
         processed_by: processedByStaffId,
         processed_by_name: 'Patrick Callahan',
         dealer_acknowledged_at: new Date(nowMs - (95 - idx * 20) * 60 * 1000).toISOString(),
-        dealer_ack_method: 'badge_pin',
+        dealer_ack_method: 'badge',
         metadata: { shift: 'evening', verified: true },
         created_at: new Date(nowMs - (100 - idx * 20) * 60 * 1000).toISOString(),
       });
@@ -1850,7 +2064,7 @@ async function syncTokeSettlementsBlindCountsAndCtrFiling(
     }
   }
 
-  // 3. commander_ctr_filings (1 non-PII Title 31 CTR threshold record)
+  // 3. commander_ctr_filings (1 filed + 1 unfiled non-PII Title 31 CTR threshold records)
   const existingCtrs = Array.isArray(existingCtrRaw) ? existingCtrRaw : [];
   const hasCanonicalCtr = existingCtrs.some((c) => String(c.player_key) === 'member:jaqk-vip-01');
   if (!hasCanonicalCtr) {
@@ -1876,6 +2090,32 @@ async function syncTokeSettlementsBlindCountsAndCtrFiling(
       .insert(ctrPayload);
     if (ctrInsErr) {
       console.warn('[clubJaqkEnterprise] ctr_filings insert warning:', ctrInsErr.message || ctrInsErr);
+    }
+  }
+  const hasUnfiledCtr = existingCtrs.some((c) => String(c.player_key) === 'member:jaqk-vip-02');
+  if (!hasUnfiledCtr) {
+    const vipMember2 = memberPool[1] || memberPool[0] || null;
+    // NEVER include `due_date` (`GENERATED ALWAYS AS (business_date + 15) STORED`) and keep
+    // `filed_at: null, bsa_id: null` (`commander_ctr_filings_filed_has_bsa`).
+    const unfiledCtrPayload = {
+      venue_id: JAQK_ENTERPRISE_VENUE_ID,
+      business_date: todayChicago,
+      player_key: 'member:jaqk-vip-02',
+      player_name: formatMemberFullName(vipMember2, 1),
+      total_cash_in: 11800,
+      total_cash_out: 0,
+      filed_at: null,
+      filed_by: null,
+      filed_by_name: null,
+      bsa_id: null,
+      notes: 'Pending Cage Supervisor FinCEN CTR Verification ($11,800 Aggregate Cash-In)',
+      updated_at: nowIso,
+    };
+    const { error: unfiledCtrErr } = await supabaseAdmin
+      .from('commander_ctr_filings')
+      .insert(unfiledCtrPayload);
+    if (unfiledCtrErr) {
+      console.warn('[clubJaqkEnterprise] unfiled ctr_filings insert warning:', unfiledCtrErr.message || unfiledCtrErr);
     }
   }
 }
@@ -2053,6 +2293,7 @@ export async function syncClubJaqkEnterpriseModules(
       memberPool,
       managerStaffId,
       cashierStaffId,
+      floorStaffId,
     }).catch((err) => {
       console.warn('[clubJaqkEnterprise] cage/lockers/boxes sync warning:', err?.message || err);
     }),
@@ -2072,6 +2313,10 @@ export async function syncClubJaqkEnterpriseModules(
       todayChicago,
       nowMs,
       nowIso,
+      memberPool,
+      managerStaffId,
+      floorStaffId,
+      cashierStaffId,
     }).catch((err) => {
       console.warn('[clubJaqkEnterprise] presets/reviews sync warning:', err?.message || err);
     }),

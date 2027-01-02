@@ -18,6 +18,7 @@ import { verifySharedVenueOperator } from '../../../../src/lib/commander/crossVe
 import { invalidateLeagueBoardCache } from '../../../../src/lib/commander/leaguePhase6';
 import { invalidateDbBoardSnapshot } from '../../../../src/lib/commander/leaguePhase7';
 import { syncLeagueWithFinishedEvents, upcomingLeagueEvents } from '../../../../src/lib/commander/leagueStandings';
+import { isClubJaqkProtectedDemoMutation } from '../../../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -42,6 +43,29 @@ export default async function handler(req, res) {
       if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Changing A League')) return;
       res.setHeader('Cache-Control', 'private, no-store');
       return updateLeague(req, res, staff);
+    }
+
+    if (req.method === 'DELETE') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      if (isClubJaqkProtectedDemoMutation(req, staff, staff.venue_id)) {
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(403).json({
+          success: false,
+          code: 'DEMO_PROTECTED',
+          demo_protected: true,
+          error: {
+            code: 'DEMO_PROTECTED',
+            message: 'Canonical Club JAQK Sample League Cannot Be Deleted In Shared 24/7 Demo Mode.',
+          },
+        });
+      }
+      res.setHeader('Allow', ['GET', 'PUT', 'PATCH']);
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, PUT, Or PATCH Allowed' }
+      });
     }
 
     if (!applyRateLimit(req, res, LIMITS.read)) return;
@@ -177,6 +201,23 @@ async function updateLeague(req, res, staff) {
     }
 
     const body = req.body || {};
+    if (
+      body.status !== undefined
+      && ['cancelled', 'archived', 'completed', 'closed', 'inactive'].includes(
+        String(body.status || '').trim().toLowerCase(),
+      )
+      && isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id ?? staffVenueId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_PROTECTED',
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Canonical Club JAQK Sample League Cannot Be Cancelled Or Archived In Shared 24/7 Demo Mode.',
+        },
+      });
+    }
     const updates = {};
     const allowed = ['name', 'description', 'season', 'scoring_system', 'season_start', 'season_end', 'prize_pool', 'status'];
     for (const k of allowed) {
