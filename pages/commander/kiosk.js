@@ -2220,6 +2220,25 @@ export default function MembershipKiosk() {
                   <KioskIcon name="checkin" className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'scanPlayerCard', 'Scan Player Card')}
                 </SatinButton>
+                {!checkInComplete && isClubJaqkDemoBrowserSession() && (
+                  <div data-testid="jaqk-sample-card-picker-kiosk-pick" className="rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-3 space-y-2">
+                    <p className="text-xs font-bold text-[#BDD0E2] text-center">1-Tap Sample Player Card (No Scanner Needed)</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+                        <SatinButton
+                          key={card.code}
+                          variant="secondary"
+                          type="button"
+                          onClick={() => { haptic(); setScanQR(card.code); handleScanCheckIn(card.code); }}
+                          className="min-h-[44px] px-3 py-2 text-xs font-semibold justify-center"
+                        >
+                          <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                          {card.label} ({card.cardNumber})
+                        </SatinButton>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <CardGuide venue={displayVenueName} logo={logoUrl} />
                 <details className="kiosk-manual"><summary onClick={event => { if (checkInComplete) event.preventDefault(); }}>Enter Player Details</summary>
 
