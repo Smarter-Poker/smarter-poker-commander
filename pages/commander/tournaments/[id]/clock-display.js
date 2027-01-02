@@ -3065,7 +3065,7 @@ export default function ClockDisplay() {
             mysteryRows={clockFacts.mysteryRows}
             prizePool={prizePool} showPrizePool={screenOpts.show_prize_pool !== false} showPayouts={screenOpts.show_payouts !== false}
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
-            nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
+            nextBreak={nextBreakSec ? formatClock(nextBreakSec) : blindStructure.length > 0 ? 'None' : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} eliminationName={momentSettings.eliminationTicker && momentQueue[0]?.kind === 'knockout' ? momentQueue[0].name : null} payoutPage={payoutPage}
             tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.id} bilingual={bilingual}
             denominations={screenOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}

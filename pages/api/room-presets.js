@@ -17,6 +17,7 @@ import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
+import { withScheduledBreaks } from '../../src/lib/commander/structureValidation';
 
 let _supabase = null;
 function getSupabase() {
@@ -379,7 +380,7 @@ export default async function handler(req, res) {
                 late_registration_levels: tmpl.late_registration_levels || 6,
                 max_entries: tmpl.max_entries || null,
                 guaranteed_pool: tmpl.guaranteed_pool || 0,
-                blind_structure: tmpl.blind_structure || [],
+                blind_structure: withScheduledBreaks(tmpl.blind_structure),
                 break_schedule: tmpl.break_schedule || [],
                 payout_structure: tmpl.payout_structure || [],
                 allows_rebuys: tmpl.allows_rebuys || false,
