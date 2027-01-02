@@ -242,6 +242,19 @@ export default async function handler(req, res) {
       : [];
     const exploredSurfaces = mergeExploredDemoSurfaces(rawSurfaces, null, 12);
     const outreachToken = extractOutreachTokenFromReq(req);
+    const carrySetup =
+      body.carry_setup === true
+      || body.carry_setup === '1'
+      || body.carry_setup === 1
+      || body.carrySetup === true
+      || Boolean(typeof (body.stakes ?? body.tested_stakes) === 'string' && String(body.stakes ?? body.tested_stakes).trim());
+    const cleanTestedStakes = carrySetup
+      ? cleanBoundedText(
+          body.stakes ?? body.tested_stakes ?? '',
+          '$1/$2 NLH + $2/$5 NLH + $2/$2 PLO + Daily Deepstack',
+          180,
+        )
+      : '';
 
     // commander_onboarding_leads.email is NOT NULL in Postgres; synthesize a deterministic
     // non-PII callback placeholder only when the prospect submitted phone-only.
@@ -254,6 +267,9 @@ export default async function handler(req, res) {
         ? `Explored Surfaces: ${exploredSurfaces.join(', ')}`
         : 'Explored Surfaces: dashboard',
     ];
+    if (carrySetup && cleanTestedStakes) {
+      notesParts.push(`Carry Setup: ${cleanTestedStakes}`);
+    }
     if (outreachToken) {
       notesParts.push('Outreach Attribution Linked');
     }
@@ -323,6 +339,12 @@ export default async function handler(req, res) {
       params.set('vertical', 'charity');
     } else if (rawVertical) {
       params.set('vertical', rawVertical);
+    }
+    if (carrySetup) {
+      params.set('carry_setup', '1');
+      if (cleanTestedStakes) {
+        params.set('stakes', cleanTestedStakes);
+      }
     }
     if (outreachToken) {
       params.set('outreach', outreachToken);

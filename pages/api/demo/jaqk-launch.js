@@ -26,6 +26,7 @@ import {
   JAQK_DEMO_DISPLAY_NAME,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
+  getClubJaqkCentralDateKey,
   resolveJaqkDemoSurfaceKey,
   recordJaqkOutreachDemoEngagement,
   checkClubJaqk24x7FloorFreshness,
@@ -146,25 +147,39 @@ export default async function handler(req, res) {
 
     const adminSupabase = getAdminSupabase();
     const nowMs = Date.now();
+    const todayCt = getClubJaqkCentralDateKey(new Date(nowMs));
+    const forceFactoryReset = Boolean(
+      req.body?.resetFloor === true
+      || req.body?.forceRefresh === true
+      || req.body?.fullFactoryReset === true,
+    );
     const useWarm =
-      canUseWarmLaunchCache()
+      !forceFactoryReset
+      && canUseWarmLaunchCache()
       && _warmLaunchSnapshot.floor
+      && _warmLaunchSnapshot.floor.lastDailyResetCtDate === todayCt
       && _warmLaunchSnapshot.ensured?.user?.id
       && nowMs - _warmLaunchSnapshot.at < JAQK_LAUNCH_WARM_TTL_MS;
 
     let ensured = useWarm ? _warmLaunchSnapshot.ensured : null;
     let floor = useWarm ? _warmLaunchSnapshot.floor : null;
     if (!useWarm) {
-      const fastCheck = await checkClubJaqk24x7FloorFreshness(adminSupabase, {
-        nowMs,
-        computeClockState: computeLiveTournamentClockState,
-      });
+      const fastCheck = forceFactoryReset
+        ? { fresh: false, reason: 'explicit_factory_reset' }
+        : await checkClubJaqk24x7FloorFreshness(adminSupabase, {
+            nowMs,
+            computeClockState: computeLiveTournamentClockState,
+          });
       if (fastCheck?.fresh && fastCheck.ensured?.user?.id && fastCheck.floor) {
         ensured = fastCheck.ensured;
         floor = fastCheck.floor;
       } else {
         ensured = await ensureClubJaqkDemoAccount(adminSupabase);
-        floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
+        floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase, {
+          forceReset: forceFactoryReset,
+          fullFactoryReset: forceFactoryReset,
+          now: new Date(nowMs),
+        });
       }
       if (canUseWarmLaunchCache() && ensured?.user?.id && floor) {
         _warmLaunchSnapshot = { at: Date.now(), ensured, floor };
@@ -199,6 +214,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         pulseOnly: true,
+        resetEpoch: floor?.resetEpochToken || floor?.resetEpoch || 1,
+        lastDailyResetCtDate: floor?.lastDailyResetCtDate || todayCt,
         floor,
         prospectPrefill,
       });
@@ -258,6 +275,8 @@ export default async function handler(req, res) {
           is_demo_sandbox: true,
         },
       },
+      resetEpoch: floor?.resetEpochToken || floor?.resetEpoch || 1,
+      lastDailyResetCtDate: floor?.lastDailyResetCtDate || todayCt,
       floor,
       prospectPrefill,
     });

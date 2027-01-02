@@ -40,6 +40,10 @@ import {
 } from '../../../lib/commander/memberIdScannerEntry';
 import useDirectIdScanners, { isScannerLive } from '../../../lib/commander/useDirectIdScanners';
 import { HARDWARE_SCAN_EVENT, isDriverLicenseScan } from '../../../lib/commander/hardwareWedge';
+import {
+  buildSimulatedIdScanPayload,
+  canShowClubJaqkScanSimulator,
+} from '../../../lib/commander/clubJaqkDemoScanSimulator';
 // Decoders the flatbed needs on browsers without a built-in barcode reader.
 import '../../../lib/idscan/registerPdf417Fallback';
 import '../../../lib/idscan/registerFaceReader';
@@ -299,8 +303,27 @@ export default function MemberIdScannerModal({
     }
   }, [checkingCamera, onCheckCamera]);
 
+  const handleSimulateDemoIdScan = useCallback(() => {
+    const sample = buildSimulatedIdScanPayload();
+    const mapped = {
+      id_type: sample.id_type,
+      id_number: sample.id_number,
+      id_state: sample.id_state,
+      id_expiry: sample.id_expiry,
+      date_of_birth: sample.date_of_birth,
+    };
+    Object.keys(mapped).forEach((key) => settledRef.current.add(key));
+    setForm((prev) => ({ ...prev, ...mapped }));
+    const fullName = `${sample.first_name} ${sample.last_name}`.trim();
+    setNotice({
+      tone: 'ok',
+      text: `Details Filled In From The ID Of ${fullName}. Check Them, Then Save.`,
+    });
+  }, []);
+
   if (!isOpen) return null;
 
+  const isDemoSimulatorVisible = typeof window !== 'undefined' && canShowClubJaqkScanSimulator();
   const noticeColor = notice?.tone === 'error' ? '#EF4444' : '#DCE8F5';
 
   return (
@@ -391,6 +414,19 @@ export default function MemberIdScannerModal({
           <p className="text-xs text-[#BDD0E2]">
             Scan The Barcode On The Back Of The ID With The USB Or Bluetooth Scanner. The Details Fill In Below.
           </p>
+          {isDemoSimulatorVisible && (
+            <SatinButton
+              size="sm"
+              variant="primary"
+              type="button"
+              data-testid="jaqk-simulate-id-scan-btn"
+              disabled={saving}
+              onClick={handleSimulateDemoIdScan}
+              className="w-full text-xs font-bold justify-center"
+            >
+              <ScanLine className="w-3.5 h-3.5" /> Simulate Sample ID Scan
+            </SatinButton>
+          )}
           <SatinTextarea
             ref={scannerRef}
             rows={2}

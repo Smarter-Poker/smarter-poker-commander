@@ -19,6 +19,10 @@ import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../../lib/commander/
 import { playScanTone, stashPendingAamvaMember } from '../../../lib/commander/scanFeedback';
 import useDirectIdScanners from '../../../lib/commander/useDirectIdScanners';
 import IdMatchChooserDialog from './IdMatchChooserDialog';
+import {
+  buildSimulatedIdScanPayload,
+  canShowClubJaqkScanSimulator,
+} from '../../../lib/commander/clubJaqkDemoScanSimulator';
 
 const fullName = (r) => `${r?.first_name || ''} ${r?.last_name || ''}`.trim();
 
@@ -135,14 +139,42 @@ export default function MemberPageIdScan({ venueId, staff, memberId, enabled = f
     },
   });
 
-  if (!choice) return null;
+  const showDemoSimulator =
+    Boolean(enabled && venueId && !windowOpen)
+    && typeof window !== 'undefined'
+    && canShowClubJaqkScanSimulator();
+
+  if (!choice && !showDemoSimulator) return null;
   return (
-    <IdMatchChooserDialog
-      candidates={choice.candidates}
-      scannedName={fullName(choice.fields)}
-      onChoose={openMember}
-      onAddNew={() => addNew(choice.fields, choice.pictures)}
-      onClose={() => setChoice(null)}
-    />
+    <>
+      {showDemoSimulator && (
+        <div
+          data-testid="jaqk-member-page-scan-simulator"
+          className="mt-3 flex items-center justify-end"
+        >
+          <button
+            type="button"
+            data-testid="jaqk-member-page-simulate-id-scan-btn"
+            onClick={() => {
+              if (!refusedByWindow()) {
+                lookup(buildSimulatedIdScanPayload());
+              }
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#1054AE] bg-[#0A1829] px-3 py-1.5 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42] transition-colors"
+          >
+            <span>Simulate Sample ID Scan</span>
+          </button>
+        </div>
+      )}
+      {choice && (
+        <IdMatchChooserDialog
+          candidates={choice.candidates}
+          scannedName={fullName(choice.fields)}
+          onChoose={openMember}
+          onAddNew={() => addNew(choice.fields, choice.pictures)}
+          onClose={() => setChoice(null)}
+        />
+      )}
+    </>
   );
 }

@@ -219,7 +219,7 @@ const REGISTER_TEXT_LIMITS = Object.freeze({
 });
 
 /** Error message for an out-of-bounds registration form, or null. Pure. */
-export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsSetup = null, membershipPlansSetup = null } = {}) {
+export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsSetup = null, membershipPlansSetup = null, testedSetupHandoff = null } = {}) {
   const tooLong = (v, max) => v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > max);
   for (const [key, max] of Object.entries(REGISTER_TEXT_LIMITS)) {
     if (tooLong(clubInfo[key], max)) return `Club ${key.charAt(0).toUpperCase() + key.slice(1)} Is Too Long`;
@@ -253,6 +253,18 @@ export function registrationFieldError({ clubInfo = {}, ownerInfo = {}, rewardsS
   }
   const plansErr = validateMembershipPlansSetup(membershipPlansSetup);
   if (plansErr) return plansErr;
+  if (testedSetupHandoff !== undefined && testedSetupHandoff !== null) {
+    if (typeof testedSetupHandoff !== 'object' || Array.isArray(testedSetupHandoff)) {
+      return 'Invalid Tested Setup Handoff';
+    }
+    if (
+      testedSetupHandoff.stakesSummary !== undefined
+      && testedSetupHandoff.stakesSummary !== null
+      && (typeof testedSetupHandoff.stakesSummary !== 'string' || testedSetupHandoff.stakesSummary.length > 200)
+    ) {
+      return 'Tested Stakes Summary Is Too Long';
+    }
+  }
   return null;
 }
 
@@ -346,6 +358,7 @@ export default async function handler(req, res) {
       ownerInfo,
       rewardsSetup: rawRewardsSetup,
       membershipPlansSetup: rawMembershipPlansSetup,
+      testedSetupHandoff: body.testedSetupHandoff,
     });
     if (signupFieldError) {
       return res.status(400).json({ error: signupFieldError, code: 'VALIDATION_ERROR' });
@@ -1131,6 +1144,61 @@ export default async function handler(req, res) {
           noteWrite(dpaWriteResult, 'create-subscription:commander_venue_settings.operator_dpa', { venueId });
         } catch (e) {
           console.warn('[create-subscription] operator_dpa init failed (non-critical):', e?.message || e);
+        }
+      }
+
+      // ─── 5.65 Carry-over tested cash stakes & blind templates handoff (best-effort) ─
+      const rawTestedHandoff = body.testedSetupHandoff;
+      if (
+        !isExistingOwnedVenue
+        && venueId
+        && rawTestedHandoff
+        && typeof rawTestedHandoff === 'object'
+        && !Array.isArray(rawTestedHandoff)
+      ) {
+        const cleanStakesSummary =
+          typeof rawTestedHandoff.stakesSummary === 'string' && rawTestedHandoff.stakesSummary.trim()
+            ? rawTestedHandoff.stakesSummary.trim().slice(0, 180)
+            : '$1/$2 NLH + $2/$5 NLH + $2/$2 PLO + Daily Deepstack';
+        const preloadTemplates = rawTestedHandoff.preloadTemplates === true;
+        try {
+          const handoffWriteRes = await setDeskKey(getSupabase(), {
+            venueId,
+            path: ['tc_config', 'tested_setup_handoff'],
+            value: {
+              carry_setup: Boolean(rawTestedHandoff.carrySetup !== false),
+              preload_templates: preloadTemplates,
+              stakes_summary: cleanStakesSummary,
+              applied_at: new Date().toISOString(),
+            },
+            updatedBy: userId,
+          });
+          noteWrite(handoffWriteRes, 'create-subscription:commander_venue_settings.tested_setup_handoff', { venueId });
+        } catch (e) {
+          console.warn('[create-subscription] tested_setup_handoff init failed (non-critical):', e?.message || e);
+        }
+
+        if (preloadTemplates) {
+          try {
+            const { count: existingGtCount, error: existingGtErr } = await getSupabase()
+              .from('commander_game_types')
+              .select('id', { count: 'exact', head: true })
+              .eq('venue_id', venueId);
+            if (!existingGtErr && !existingGtCount) {
+              const { error: gtInsErr } = await getSupabase()
+                .from('commander_game_types')
+                .insert([
+                  { venue_id: venueId, name: 'No Limit Holdem', short_code: 'NLH', stakes: '1/2', min_buyin: 100, max_buyin: 300, max_players: 9, is_active: true, sort_order: 1 },
+                  { venue_id: venueId, name: 'No Limit Holdem Feature', short_code: 'NLH', stakes: '2/5', min_buyin: 300, max_buyin: 1500, max_players: 9, is_active: true, sort_order: 2 },
+                  { venue_id: venueId, name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '2/2', min_buyin: 200, max_buyin: 1000, max_players: 9, is_active: true, sort_order: 3 },
+                ]);
+              if (gtInsErr) {
+                console.warn('[create-subscription] default game_types seed warning:', gtInsErr.message || gtInsErr);
+              }
+            }
+          } catch (e) {
+            console.warn('[create-subscription] default game_types seed skipped:', e?.message || e);
+          }
         }
       }
       // ─── 5.7 Opt-in Earned Venue Rewards setup (only when owner opts in) ──

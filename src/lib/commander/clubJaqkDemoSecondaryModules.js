@@ -19,6 +19,10 @@ import {
   businessDateKey,
   startOfWeekKey,
 } from './businessDate.js';
+import {
+  formatClubJaqkResetEpochToken,
+  getClubJaqkCentralDateKey,
+} from './clubJaqkDailyFactoryReset.js';
 import { syncClubJaqkEnterpriseModules } from './clubJaqkDemoEnterpriseModules.js';
 
 const JAQK_VENUE_ID = 1996;
@@ -77,7 +81,7 @@ export async function checkClubJaqk24x7FloorFreshness(
     ] = await Promise.all([
       supabaseAdmin
         .from('commander_venue_settings')
-        .select('venue_id, room_open, show_player_names_on_display')
+        .select('venue_id, room_open, show_player_names_on_display, desk_customization')
         .eq('venue_id', JAQK_VENUE_ID)
         .maybeSingle(),
       supabaseAdmin
@@ -185,6 +189,25 @@ export async function checkClubJaqk24x7FloorFreshness(
     if (!venueSettings || venueSettings.room_open !== true || venueSettings.show_player_names_on_display !== true) {
       return { fresh: false, reason: 'room_closed_or_privacy_masked' };
     }
+    const todayCt = getClubJaqkCentralDateKey(new Date(nowMs));
+    const desk =
+      venueSettings.desk_customization
+      && typeof venueSettings.desk_customization === 'object'
+      && !Array.isArray(venueSettings.desk_customization)
+        ? venueSettings.desk_customization
+        : {};
+    const lastDailyResetCtDate =
+      typeof desk.last_daily_factory_reset_ct_date === 'string'
+        ? desk.last_daily_factory_reset_ct_date.trim()
+        : null;
+    if (lastDailyResetCtDate && lastDailyResetCtDate !== todayCt) {
+      return { fresh: false, reason: 'daily_factory_reset_due' };
+    }
+    const effectiveResetDate = lastDailyResetCtDate || todayCt;
+    const parsedResetEpoch = Number(desk.jaqk_reset_epoch);
+    const resetEpoch =
+      Number.isInteger(parsedResetEpoch) && parsedResetEpoch >= 1 ? parsedResetEpoch : 1;
+    const resetEpochToken = formatClubJaqkResetEpochToken(effectiveResetDate, resetEpoch);
     if (
       !demoStaff?.id
       || !demoStaff?.user_id
@@ -297,6 +320,9 @@ export async function checkClubJaqk24x7FloorFreshness(
         venueId: JAQK_VENUE_ID,
         venueName: 'Club JAQK',
         heartbeatAt: primaryRunning.updated_at || new Date(nowMs).toISOString(),
+        lastDailyResetCtDate,
+        resetEpoch,
+        resetEpochToken,
         runningCashGamesCount: runningGames.length,
         seatedCashPlayersCount: seatedCashCount,
         runningTournamentsCount: runningTourneys.length,
