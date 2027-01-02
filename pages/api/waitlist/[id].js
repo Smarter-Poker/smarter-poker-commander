@@ -31,6 +31,27 @@ import {
   normalizeEtaGameType,
   normalizeEtaStakes,
 } from '../../../src/lib/commander/waitlistEtaEngine';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  isClubJaqkProtectedDemoMutation,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
+
+async function shouldSimulateJaqkWaitlistRemoval(supabase, venueId, entryStatus) {
+  const { data: activeRows, error: activeErr } = await supabase
+    .from('commander_waitlist')
+    .select('id, status')
+    .eq('venue_id', venueId)
+    .in('status', ['waiting', 'called'])
+    .limit(40);
+  if (activeErr) {
+    console.warn('[waitlist/id] demo waitlist count warning:', activeErr.message || activeErr);
+    return true;
+  }
+  const rows = Array.isArray(activeRows) ? activeRows : [];
+  const calledCount = rows.filter((r) => r.status === 'called').length;
+  if (entryStatus === 'called' && calledCount <= 2) return true;
+  return rows.length <= 15;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -397,6 +418,22 @@ export default async function handler(req, res) {
           });
         }
 
+        if (
+          sessionResult?.staff
+          && isClubJaqkProtectedDemoMutation(req, sessionResult.staff, entry.venue_id)
+          && (await shouldSimulateJaqkWaitlistRemoval(getSupabase(), entry.venue_id, entry.status))
+        ) {
+          return res.status(200).json({
+            success: true,
+            data: {
+              dry_run: true,
+              demo_protected: true,
+              removed: true,
+              message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+            },
+          });
+        }
+
         // Soft remove: the row stays (status 'removed') so a mistaken removal
         // can be restored with its original place in line and wait time
         // (desk Undo and Waitlist History). Every live list reads only
@@ -487,6 +524,20 @@ export default async function handler(req, res) {
         if (denyCrossVenue(res, staff, target, 'Waitlist Entry')) return;
 
         const body = req.body || {};
+        if (
+          ['no_show', 'cancelled'].includes(String(body.status || '').toLowerCase())
+          && isClubJaqkProtectedDemoMutation(req, staff, target.venue_id)
+          && (await shouldSimulateJaqkWaitlistRemoval(getSupabase(), target.venue_id, target.status))
+        ) {
+          return res.status(200).json({
+            success: true,
+            data: {
+              dry_run: true,
+              demo_protected: true,
+              message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+            },
+          });
+        }
         if (target.status === 'seated' || (body.expected_status !== undefined && body.expected_status !== target.status)) {
           return waitlistChanged(res);
         }

@@ -13,6 +13,24 @@ import { FLOOR_ERROR_TEXT } from '../../../src/lib/commander/floorErrorMessage';
 import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 import { logAction } from '../../../src/lib/commander/audit';
 import { rerouteOpenServiceRequestsOnSeatMove } from '../../../src/lib/commander/serviceRequestReroute';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  isClubJaqkProtectedDemoMutation,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
+
+async function shouldSimulateJaqkCashGameClose(supabase, venueId) {
+  const { data: runningRows, error: countErr } = await supabase
+    .from('commander_games')
+    .select('id')
+    .eq('venue_id', venueId)
+    .in('status', ['running', 'waiting', 'breaking'])
+    .limit(20);
+  if (countErr) {
+    console.warn('[games/id] demo running cash games check warning:', countErr.message || countErr);
+    return true;
+  }
+  return (Array.isArray(runningRows) ? runningRows.length : 0) <= 6;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -216,6 +234,23 @@ async function handlePatch(req, res, gameId) {
 
     if (denyCrossVenue(res, authResult.staff, existingGame, 'Game')) return;
 
+    if (
+      (status === 'closed' || status === 'breaking')
+      && existingGame.status !== 'closed'
+      && isClubJaqkProtectedDemoMutation(req, authResult.staff, existingGame.venue_id)
+      && (await shouldSimulateJaqkCashGameClose(getSupabase(), existingGame.venue_id))
+    ) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          dry_run: true,
+          demo_protected: true,
+          game: { ...existingGame, status },
+          message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+        },
+      });
+    }
+
     if (status === 'closed') {
       const actor = await resolveSafeAuditActor(getSupabase(), authResult.staff);
       const closedRes = await closeCashGame(res, existingGame, settings === undefined ? {} : { settings });
@@ -355,6 +390,22 @@ async function handleDelete(req, res, gameId) {
     }
 
     if (denyCrossVenue(res, authResult.staff, game, 'Game')) return;
+
+    if (
+      game.status !== 'closed'
+      && isClubJaqkProtectedDemoMutation(req, authResult.staff, game.venue_id)
+      && (await shouldSimulateJaqkCashGameClose(getSupabase(), game.venue_id))
+    ) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          dry_run: true,
+          demo_protected: true,
+          game: { ...game, status: 'closed' },
+          message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+        },
+      });
+    }
 
     const actor = await resolveSafeAuditActor(getSupabase(), authResult.staff);
     const closedRes = await closeCashGame(res, game);

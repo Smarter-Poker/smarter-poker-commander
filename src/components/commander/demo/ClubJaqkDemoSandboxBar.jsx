@@ -36,8 +36,28 @@ import {
   X,
   Clock,
   Sliders,
+  Printer,
+  Play,
+  Building2,
 } from 'lucide-react';
 import { readStaffSession, currentAccessToken } from '../../../lib/commander/staffSession';
+import {
+  JAQK_VIRTUAL_PRINT_EVENT,
+  JAQK_SAMPLE_PLAYER_CARDS,
+  dispatchJaqkVirtualPrintPreview,
+} from '../../../lib/commander/clubJaqkDemoSession';
+import {
+  JAQK_DEMO_ROLE_SESSION_KEY,
+  JAQK_ROLE_PERSONAS,
+  getJaqkRolePersonaConfig,
+  hasExplicitJaqkDemoParam,
+  normalizeJaqkRolePersona,
+  readTabJaqkDemoRole,
+  resolveDemoSurfaceTarget,
+  runJaqkDeepLinkAutoSignIn,
+  sanitizeJaqkNextPath,
+  saveTabJaqkDemoRole,
+} from '../../../lib/commander/clubJaqkDeepLinkAuth';
 import {
   PROSPECT_CONTEXT_SESSION_KEY,
   GM_TOUR_SESSION_KEY,
@@ -65,6 +85,8 @@ export {
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   JAQK_GM_TOUR_STEPS,
+  JAQK_DEMO_ROLE_SESSION_KEY,
+  JAQK_ROLE_PERSONAS,
   extractProspectContextFromQuery,
   readOutreachCookieToken,
   sanitizeProspectContext,
@@ -74,6 +96,12 @@ export {
   markTabGmTourStepVisited,
   buildSelfServeTrialRegisterHref,
   normalizeProspectCallbackPhone,
+  normalizeJaqkRolePersona,
+  readTabJaqkDemoRole,
+  resolveDemoSurfaceTarget,
+  runJaqkDeepLinkAutoSignIn,
+  saveTabJaqkDemoRole,
+  sanitizeJaqkNextPath,
 };
 
 export const JAQK_VENUE_ID = 1996;
@@ -274,6 +302,206 @@ export function formatShortMirrorOrgLabel(organizationName, maxChars = 22) {
   return `${trimmed.slice(0, Math.max(8, maxChars - 3)).trimEnd()}...`;
 }
 
+export function parseCloneRoomContact(rawContact) {
+  if (typeof rawContact !== 'string') {
+    return { ok: false, error: 'Enter A Valid Work Email Or Mobile Phone' };
+  }
+  const trimmed = rawContact.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Enter A Valid Work Email Or Mobile Phone' };
+  }
+  if (trimmed.includes('@')) {
+    const cleanEmail = normalizeOwnerProposalEmail(trimmed);
+    if (!cleanEmail) {
+      return { ok: false, error: 'Enter A Valid Work Email Address' };
+    }
+    return { ok: true, email: cleanEmail, phone: null };
+  }
+  const cleanPhone = normalizeProspectCallbackPhone(trimmed);
+  if (!cleanPhone) {
+    return { ok: false, error: 'Enter A Valid 10-Digit Mobile Or Work Email' };
+  }
+  return { ok: true, email: null, phone: cleanPhone };
+}
+
+export function buildCloneRoomLeadPayload({
+  venueName = '',
+  contact = '',
+  rolePersona = 'owner',
+  prospectCtx = null,
+  exploredSurfaces = null,
+} = {}) {
+  const prefill = resolveOwnerProposalPrefill(prospectCtx);
+  const rawVenue = typeof venueName === 'string' ? venueName.trim() : '';
+  const cleanVenue = (rawVenue || prefill.organizationName || '')
+    .replace(/[\u0000-\u001F\u007F<>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+
+  if (cleanVenue.length < 2) {
+    return { ok: false, error: 'Enter Your Poker Room Or Club Name' };
+  }
+
+  const parsedContact = parseCloneRoomContact(contact);
+  if (!parsedContact.ok) {
+    return { ok: false, error: parsedContact.error };
+  }
+
+  const activeCtx = sanitizeProspectContext(prospectCtx) || readTabProspectContext();
+  const rawSurfaces = Array.isArray(exploredSurfaces)
+    ? exploredSurfaces
+    : Array.isArray(activeCtx?.exploredSurfaces)
+      ? activeCtx.exploredSurfaces
+      : [];
+  const cleanSurfaces = mergeExploredDemoSurfaces(rawSurfaces, null, 12);
+
+  return {
+    ok: true,
+    payload: {
+      venue_name: cleanVenue,
+      email: parsedContact.email,
+      phone: parsedContact.phone,
+      role_persona: normalizeJaqkRolePersona(rolePersona, 'owner'),
+      explored_surfaces: cleanSurfaces,
+      outreach_token: prefill.outreachToken || null,
+    },
+  };
+}
+
+export function sanitizeCloneRoomRegisterHref(rawHref, fallbackCtx = null) {
+  const fallback = buildSelfServeTrialRegisterHref(fallbackCtx);
+  if (typeof rawHref !== 'string') return fallback;
+  const trimmed = rawHref.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F\\<>]/.test(trimmed) || trimmed.startsWith('//')) {
+    return fallback;
+  }
+  if (
+    trimmed.startsWith('/commander/register')
+    || trimmed.startsWith('/commander/onboarding')
+    || trimmed.startsWith('https://smarter.poker/commander/register')
+    || trimmed.startsWith('https://smarter.poker/start/')
+    || trimmed.startsWith('https://commander.smarter.poker/commander/register')
+  ) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+export function orderDemoSurfacesForPersona(
+  rolePersona = 'owner',
+  { tdConsoleHref = '/commander/tournament-controls', clockTvHref = '/commander/displays' } = {},
+) {
+  const baseList = [
+    ...DEMO_SURFACES.map((s) => ({ ...s, key: s.href, testId: null })),
+    {
+      key: '__td_console__',
+      label: 'TD Console',
+      href: tdConsoleHref,
+      Icon: Sliders,
+      testId: 'jaqk-demo-td-console-link',
+      isTdConsole: true,
+    },
+    {
+      key: '__clock_tv__',
+      label: 'Clock TV',
+      href: clockTvHref,
+      Icon: Clock,
+      testId: 'jaqk-demo-clock-tv-link',
+      isClockTv: true,
+    },
+  ];
+
+  const cfg = getJaqkRolePersonaConfig(rolePersona);
+  const prioritySet = new Set(cfg.priorityHrefs);
+  const priorityRank = new Map(cfg.priorityHrefs.map((k, idx) => [k, idx]));
+
+  return [...baseList]
+    .sort((a, b) => {
+      const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : 100;
+      const rankB = priorityRank.has(b.key) ? priorityRank.get(b.key) : 100;
+      if (rankA !== rankB) return rankA - rankB;
+      return 0;
+    })
+    .map((item) => ({
+      ...item,
+      isRecommended: prioritySet.has(item.key),
+    }));
+}
+
+export function buildSampleJaqkZTapeHtml() {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Club JAQK 80mm Shift Z-Tape</title>
+<style>
+  @page { margin: 0; size: 80mm auto; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Courier New', Courier, monospace; background: #fff; color: #000; padding: 5mm 4mm; font-size: 12px; }
+  .slip { max-width: 72mm; margin: 0 auto; }
+  .c { text-align: center; }
+  .h1 { font-size: 18px; font-weight: 900; letter-spacing: 1px; }
+  .sub { font-size: 11px; font-weight: 700; margin-top: 1mm; }
+  .band { border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 1.5mm 0; margin: 2.5mm 0; text-align: center; font-weight: 900; font-size: 13px; }
+  .dash { border-top: 1px dashed #000; margin: 2mm 0; }
+  .row { display: flex; justify-content: space-between; margin: 1mm 0; }
+  .val { font-weight: 800; }
+  .tot { display: flex; justify-content: space-between; font-size: 14px; font-weight: 900; border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 1.5mm 0; margin: 2mm 0; }
+</style></head><body>
+  <div class="slip">
+    <div class="c h1">CLUB JAQK</div>
+    <div class="c sub">24/7 LIVE POKER ROOM - VENUE 1996</div>
+    <div class="band">END-OF-SHIFT CAGE Z-TAPE</div>
+    <div class="row"><span>Station:</span><span class="val">Main Cage #01</span></div>
+    <div class="row"><span>Manager:</span><span class="val">Marcus Sterling</span></div>
+    <div class="dash"></div>
+    <div class="row"><span>Opening Cage Bank:</span><span class="val">$ 25,000.00</span></div>
+    <div class="row"><span>Cash Game Buy-Ins:</span><span class="val">$ 42,850.00</span></div>
+    <div class="row"><span>Time Seat Collections:</span><span class="val">$ 3,640.00</span></div>
+    <div class="row"><span>Tournament Entries (54):</span><span class="val">$ 10,800.00</span></div>
+    <div class="row"><span>Chip Cash-Outs Paid:</span><span class="val">- $ 31,400.00</span></div>
+    <div class="tot"><span>EXPECTED DRAWER</span><span>$ 50,890.00</span></div>
+    <div class="row"><span>Blind Physical Count:</span><span class="val">$ 50,890.00</span></div>
+    <div class="row"><span>Shift Variance:</span><span class="val">$ 0.00 (EXACT)</span></div>
+    <div class="dash"></div>
+    <div class="c sub">STAR TSP100III 80MM VERIFIED Z-REPORT</div>
+    <div class="c sub">SMARTER.POKER CLUB COMMANDER</div>
+  </div>
+</body></html>`;
+}
+
+export function buildSampleJaqkMemberCardHtml(card = JAQK_SAMPLE_PLAYER_CARDS[0]) {
+  const safeName = String(card?.label || JAQK_SAMPLE_PLAYER_CARDS[0].label).replace(/[<>&"]/g, '');
+  const safeTier = String(card?.tier || 'VIP').toUpperCase().replace(/[<>&"]/g, '');
+  const safeNum = String(card?.cardNumber || 'JAQK-00001').replace(/[<>&"]/g, '');
+  const safeCode = String(card?.code || 'CMD-1996-JAQK00001').replace(/[<>&"]/g, '');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>CR80 PVC Member Card - ${safeName}</title>
+<style>
+  @page { margin: 0; size: 86mm 54mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, Helvetica, sans-serif; background: #000; color: #fff; padding: 3.5mm 3mm; }
+  .card { border: 2px solid #fff; border-radius: 3mm; padding: 3mm; display: flex; flex-direction: column; justify-content: space-between; min-height: 46mm; text-align: center; }
+  .top { font-size: 16px; font-weight: 900; letter-spacing: 0.6px; text-transform: uppercase; border-bottom: 1.5px solid #fff; padding-bottom: 1.5mm; }
+  .mid { display: flex; align-items: center; justify-content: space-between; gap: 3mm; padding: 2.5mm 0; }
+  .club { font-size: 12px; font-weight: 900; line-height: 1.15; text-transform: uppercase; }
+  .qr { background: #fff; color: #000; padding: 2mm; border-radius: 1.5mm; width: 22mm; height: 22mm; display: flex; align-items: center; justify-content: center; }
+  .tier { border: 2px solid #fff; border-radius: 1.5mm; padding: 1.5mm 2.5mm; font-size: 11px; font-weight: 900; letter-spacing: 0.8px; }
+  .bot { font-family: 'Courier New', Courier, monospace; font-size: 13px; font-weight: 900; border-top: 1.5px solid #fff; padding-top: 1.5mm; letter-spacing: 0.8px; }
+</style></head><body>
+  <div class="card">
+    <div class="top">${safeName}</div>
+    <div class="mid">
+      <div class="club"><div>CLUB</div><div>JAQK</div></div>
+      <div class="qr">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" shape-rendering="crispEdges" role="img" aria-label="${safeCode}" style="width:100%;height:100%">
+          <rect width="21" height="21" fill="#ffffff" />
+          <path fill="#000000" d="M1 1h7v7H1zM2 2v5h5V2zM3 3h3v3H3zM13 1h7v7h-7zM14 2v5h5V2zM15 3h3v3h-3zM1 13h7v7H1zM2 14v5h5v-5zM3 15h3v3H3zM9 2h2v2H9zM10 5h2v3h-2zM9 9h3v3H9zM2 9h2v2H2zM5 10h3v2H5zM13 9h2v3h-2zM16 10h4v2h-4zM9 14h2v5H9zM12 13h3v2h-3zM16 14h3v3h-3zM13 17h3v3h-3zM18 18h2v2h-2z" />
+        </svg>
+      </div>
+      <div class="tier">${safeTier}</div>
+    </div>
+    <div class="bot">${safeNum}</div>
+  </div>
+</body></html>`;
+}
+
 const DEMO_SURFACES = Object.freeze([
   { label: 'Main Menu', href: '/commander/dashboard', Icon: LayoutDashboard },
   { label: 'Waitlist Desk', href: '/commander/waitlist/desk', Icon: Users },
@@ -383,10 +611,20 @@ export default function ClubJaqkDemoSandboxBar() {
   const [proposalSent, setProposalSent] = useState(false);
   const [liveTournamentId, setLiveTournamentId] = useState('');
   const [overlayOpen, setOverlayOpen] = useState(false);
+  const [menuOverlayOpen, setMenuOverlayOpen] = useState(false);
+  const [virtualPreview, setVirtualPreview] = useState(null);
+  const [rolePersona, setRolePersona] = useState('owner');
+  const [showCloneRoom, setShowCloneRoom] = useState(false);
+  const [cloneVenueName, setCloneVenueName] = useState('');
+  const [cloneContact, setCloneContact] = useState('');
+  const [cloneSubmitting, setCloneSubmitting] = useState(false);
+  const [cloneError, setCloneError] = useState(null);
+  const [cloneSuccessHref, setCloneSuccessHref] = useState('');
   const trackedSurfacesRef = useRef(new Set());
   const mirrorEmailInputRef = useRef(null);
   const ownerProposalEmailInputRef = useRef(null);
   const callbackPhoneInputRef = useRef(null);
+  const cloneVenueInputRef = useRef(null);
   const copyTrialTimerRef = useRef(null);
 
   useEffect(() => {
@@ -403,9 +641,65 @@ export default function ClubJaqkDemoSandboxBar() {
       releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
     }
     setVisible(isDemoVisible);
-    setProspectCtx(readTabProspectContext());
+    const activeCtx = readTabProspectContext();
+    setProspectCtx(activeCtx);
+    setRolePersona(readTabJaqkDemoRole());
+    if (activeCtx?.organizationName) {
+      setCloneVenueName((prev) => prev || activeCtx.organizationName);
+    }
     setGmTourProgress(readTabGmTourProgress());
   }, [router.pathname]);
+
+  // Universal `?demo=jaqk` auto-sign-in & context hydration on every `/commander/*` screen
+  // (including device/tablet/TV/kiosk routes that do not redirect to `/commander/login`)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (router.pathname === '/commander/login' || router.pathname === '/commander/demo') return;
+    const hasQueryTrigger =
+      hasExplicitJaqkDemoParam(window.location.search)
+      || hasExplicitJaqkDemoParam(router.query);
+    if (!hasQueryTrigger) return;
+
+    let cancelled = false;
+    runJaqkDeepLinkAutoSignIn({
+      routerQuery: router.query,
+      onContextHydrated: ({ prospectCtx: nextCtx, rolePersona: nextRole, safeNext }) => {
+        if (cancelled) return;
+        if (nextCtx) {
+          setProspectCtx(nextCtx);
+          if (nextCtx.organizationName) {
+            setCloneVenueName((prev) => prev || nextCtx.organizationName);
+          }
+        }
+        if (nextRole) setRolePersona(nextRole);
+        syncVisibility();
+        if (safeNext && router.asPath !== safeNext) {
+          router.replace(safeNext, undefined, { shallow: true }).catch(() => {});
+        }
+      },
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [router, router.pathname, router.asPath, router.query, syncVisibility]);
+
+  // Listen globally for Virtual Star TSP100III 80mm Thermal & CR80 PVC Member Card previews
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onVirtualPrint = (ev) => {
+      const detail = ev?.detail;
+      if (!detail || !detail.html) return;
+      setVirtualPreview({
+        kind: detail.kind === 'member_card' ? 'member_card' : 'receipt',
+        title: String(detail.title || '80mm Thermal Slip'),
+        html: String(detail.html),
+        format: String(detail.format || '80mm').toLowerCase() === 'cr80' ? 'cr80' : '80mm',
+        createdAt: Number(detail.createdAt) || Date.now(),
+      });
+    };
+    window.addEventListener(JAQK_VIRTUAL_PRINT_EVENT, onVirtualPrint);
+    return () => window.removeEventListener(JAQK_VIRTUAL_PRINT_EVENT, onVirtualPrint);
+  }, []);
 
   useEffect(() => {
     syncVisibility();
@@ -454,10 +748,12 @@ export default function ClubJaqkDemoSandboxBar() {
   useEffect(() => {
     if (!visible || typeof document === 'undefined') return undefined;
     const checkOverlays = () => {
-      const hasMenuOrModal = Boolean(
-        document.querySelector('.cmd-menu-overlay, .standalone-approved-menu-backdrop, [aria-modal="true"]'),
+      const hasMenu = Boolean(
+        document.querySelector('.cmd-menu-overlay, .standalone-approved-menu-backdrop'),
       );
-      setOverlayOpen(hasMenuOrModal);
+      const hasModal = Boolean(document.querySelector('[aria-modal="true"]'));
+      setMenuOverlayOpen(hasMenu);
+      setOverlayOpen(hasMenu || hasModal);
     };
     checkOverlays();
     const observer = typeof MutationObserver === 'function'
@@ -470,7 +766,10 @@ export default function ClubJaqkDemoSandboxBar() {
       if (typeof window === 'undefined' || window.innerWidth >= 768) return;
       const el = ev?.target;
       const tag = String(el?.tagName || '').toUpperCase();
-      if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && !el?.closest?.('[data-testid="jaqk-demo-sandbox-bar"]')) {
+      if (
+        (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')
+        && !el?.closest?.('[data-testid="jaqk-demo-sandbox-bar"], [data-testid="jaqk-clone-room-popover"], [data-testid="jaqk-virtual-print-drawer"]')
+      ) {
         setCollapsed(true);
       }
     };
@@ -559,6 +858,7 @@ export default function ClubJaqkDemoSandboxBar() {
       setShowShiftTryout(false);
       setShowGmTour(false);
       setShowOwnerProposal(false);
+      setShowCloneRoom(false);
     }
     setCollapsed(nextValue);
     persistCollapsedState(nextValue);
@@ -569,6 +869,7 @@ export default function ClubJaqkDemoSandboxBar() {
     if (nextOpen) {
       setShowGmTour(false);
       setShowOwnerProposal(false);
+      setShowCloneRoom(false);
       setProposalError(null);
     }
   }, []);
@@ -583,6 +884,7 @@ export default function ClubJaqkDemoSandboxBar() {
     setProposalError(null);
     setShowShiftTryout(false);
     setShowGmTour(false);
+    setShowCloneRoom(false);
     setShowOwnerProposal(true);
     setTimeout(() => {
       if (resolvedMode === 'proposal') {
@@ -602,12 +904,190 @@ export default function ClubJaqkDemoSandboxBar() {
     openOwnerProposalPopover();
   }, [showOwnerProposal, openOwnerProposalPopover]);
 
-  // Allow pressing Escape to close popovers, inline email prompt, or collapse the dock
+  const toggleCloneRoomPopover = useCallback(() => {
+    if (showCloneRoom) {
+      setShowCloneRoom(false);
+      setCloneError(null);
+      return;
+    }
+    const prefill = resolveOwnerProposalPrefill(prospectCtx);
+    setCloneVenueName((prev) => prev || prefill.organizationName);
+    setCloneError(null);
+    setCloneSuccessHref('');
+    setShowShiftTryout(false);
+    setShowGmTour(false);
+    setShowOwnerProposal(false);
+    setShowCloneRoom(true);
+    setTimeout(() => {
+      cloneVenueInputRef.current?.focus?.();
+    }, 30);
+  }, [showCloneRoom, prospectCtx]);
+
+  const handleRolePersonaChange = useCallback((ev) => {
+    const saved = saveTabJaqkDemoRole(ev.target.value);
+    setRolePersona(saved);
+  }, []);
+
+  const handleTryLiveAction = useCallback(async () => {
+    const cfg = getJaqkRolePersonaConfig(rolePersona);
+    const activeClockTvHref = liveTournamentId
+      ? `/commander/tournaments/${liveTournamentId}/clock-display`
+      : '/commander/displays';
+
+    if (cfg.actionKind === 'preview_ztape') {
+      dispatchJaqkVirtualPrintPreview({
+        kind: 'receipt',
+        title: 'Club JAQK 80mm Shift Z-Tape',
+        html: buildSampleJaqkZTapeHtml(),
+        format: '80mm',
+      });
+      return;
+    }
+    if (cfg.actionKind === 'preview_member_card') {
+      const sampleCard = JAQK_SAMPLE_PLAYER_CARDS[0];
+      dispatchJaqkVirtualPrintPreview({
+        kind: 'member_card',
+        title: `CR80 PVC Member Card - ${sampleCard.label}`,
+        html: buildSampleJaqkMemberCardHtml(sampleCard),
+        format: 'cr80',
+      });
+      return;
+    }
+    if (cfg.actionKind === 'clock_tv') {
+      router.push(activeClockTvHref).catch(() => {});
+      return;
+    }
+    if (cfg.actionHref) {
+      router.push(cfg.actionHref).catch(() => {});
+    }
+  }, [rolePersona, liveTournamentId, router]);
+
+  const handleVirtualBrowserPrint = useCallback(() => {
+    if (!virtualPreview?.html || typeof document === 'undefined') return;
+    try {
+      const frame = document.createElement('iframe');
+      frame.style.position = 'fixed';
+      frame.style.width = '0';
+      frame.style.height = '0';
+      frame.style.border = '0';
+      document.body.appendChild(frame);
+      const doc = frame.contentWindow?.document;
+      if (doc) {
+        doc.open();
+        doc.write(virtualPreview.html);
+        doc.close();
+        setTimeout(() => {
+          try {
+            frame.contentWindow?.focus();
+            frame.contentWindow?.print();
+          } finally {
+            setTimeout(() => frame.remove(), 1200);
+          }
+        }, 250);
+      } else {
+        frame.remove();
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [virtualPreview]);
+
+  const handleCloneRoomSubmit = useCallback(
+    async (event) => {
+      event.preventDefault();
+      if (cloneSubmitting) return;
+
+      const activeCtx = prospectCtx || readTabProspectContext();
+      const currentSurface = resolveJaqkDemoSurfaceKey(router.pathname, null);
+      const trackedSurfaces = mergeExploredDemoSurfaces(
+        [
+          ...(Array.isArray(activeCtx?.exploredSurfaces) ? activeCtx.exploredSurfaces : []),
+          ...Array.from(trackedSurfacesRef.current),
+        ],
+        currentSurface,
+        12,
+      );
+
+      const built = buildCloneRoomLeadPayload({
+        venueName: cloneVenueName,
+        contact: cloneContact,
+        rolePersona,
+        prospectCtx: activeCtx,
+        exploredSurfaces: trackedSurfaces,
+      });
+
+      if (!built.ok) {
+        setCloneError(built.error || 'Enter Your Room Name And Work Email Or Mobile');
+        return;
+      }
+
+      setCloneSubmitting(true);
+      setCloneError(null);
+
+      const fallbackCtx = {
+        ...(activeCtx || {}),
+        organizationName: built.payload.venue_name,
+        ...(built.payload.email ? { email: built.payload.email } : {}),
+        ...(built.payload.outreach_token ? { outreachToken: built.payload.outreach_token } : {}),
+      };
+
+      try {
+        const token = await currentAccessToken();
+        const staff = readStaffSession();
+        const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        if (staff) headers['x-staff-session'] = JSON.stringify(staff);
+
+        const res = await fetch('/api/commander/demo/jaqk-onboarding-lead', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(built.payload),
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok || data?.ok === false) {
+          setCloneError(
+            data?.error || 'Could Not Save Room Setup Prefill. Please Try Again.',
+          );
+          return;
+        }
+
+        const updatedCtx = saveTabProspectContext({
+          ...(activeCtx || {}),
+          organizationName: built.payload.venue_name,
+          exploredSurfaces: trackedSurfaces,
+        });
+        if (updatedCtx) setProspectCtx(updatedCtx);
+
+        const rawReturnedHref =
+          data?.register_href || data?.data?.register_href || data?.registerHref || '';
+        const safeHref = sanitizeCloneRoomRegisterHref(rawReturnedHref, fallbackCtx);
+        setCloneSuccessHref(safeHref);
+      } catch {
+        setCloneError('Network Error Starting Custom Room. Please Try Again.');
+      } finally {
+        setCloneSubmitting(false);
+      }
+    },
+    [cloneSubmitting, prospectCtx, router.pathname, cloneVenueName, cloneContact, rolePersona],
+  );
+
+  // Allow pressing Escape to close virtual print preview, popovers, inline email prompt, or collapse the dock
   useEffect(() => {
-    if (!visible || collapsed) return undefined;
+    if (!visible) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== 'Escape') return;
+      if (virtualPreview) {
+        setVirtualPreview(null);
+        return;
+      }
+      if (collapsed) return;
       if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
+        return;
+      }
+      if (showCloneRoom) {
+        setShowCloneRoom(false);
+        setCloneError(null);
         return;
       }
       if (showOwnerProposal) {
@@ -631,7 +1111,7 @@ export default function ClubJaqkDemoSandboxBar() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, collapsed, showOwnerProposal, showGmTour, showShiftTryout, showInlineMirrorEmail, toggleCollapsed]);
+  }, [visible, collapsed, virtualPreview, showCloneRoom, showOwnerProposal, showGmTour, showShiftTryout, showInlineMirrorEmail, toggleCollapsed]);
 
   const submitCustomMirrorRequest = useCallback(
     async (explicitEmail = null) => {
@@ -934,46 +1414,121 @@ export default function ClubJaqkDemoSandboxBar() {
     }
   }, [resetting]);
 
-  if (!visible || overlayOpen) return null;
+  const showVirtualDrawer = Boolean(visible && virtualPreview && !menuOverlayOpen);
+  const showDock = Boolean(visible && !overlayOpen);
+
+  if (!showDock && !showVirtualDrawer) return null;
 
   const selfServeTrialHref = buildSelfServeTrialRegisterHref(prospectCtx);
   const tdConsoleHref = liveTournamentId ? `/commander/td/${liveTournamentId}` : '/commander/tournament-controls';
   const clockTvHref = liveTournamentId ? `/commander/tournaments/${liveTournamentId}/clock-display` : '/commander/displays';
+  const activePersonaConfig = getJaqkRolePersonaConfig(rolePersona);
+  const orderedSurfaces = orderDemoSurfacesForPersona(rolePersona, { tdConsoleHref, clockTvHref });
+  const isCardPreview =
+    virtualPreview?.kind === 'member_card' || virtualPreview?.format === 'cr80';
+
+  const virtualDrawerMarkup = showVirtualDrawer ? (
+    <section
+      data-testid="jaqk-virtual-print-drawer"
+      aria-label="Virtual Hardware Preview"
+      className="fixed right-3 bottom-[5.75rem] sm:bottom-[4.5rem] left-3 sm:left-auto sm:w-[360px] max-w-[calc(100vw-1.5rem)] z-[190] rounded-2xl border border-[#445E77] bg-[#0A1829]/98 p-3.5 shadow-2xl backdrop-blur-md text-[#F2F7FF]"
+    >
+      <div className="mb-2.5 flex items-start justify-between gap-2 border-b border-[#2A4560] pb-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-[#F2F7FF]">
+            <Printer className="h-4 w-4 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
+            <span>Virtual Hardware Preview</span>
+          </div>
+          <p className="mt-0.5 text-[11px] font-semibold text-[#BDD0E2] truncate">
+            {isCardPreview ? 'CR80 PVC Member Card' : 'Star TSP100III 80mm Thermal'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setVirtualPreview(null)}
+          aria-label="Close Virtual Hardware Preview"
+          title="Close Preview"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#445E77] bg-[#040D18] text-[#F2F7FF] hover:border-[#F2F7FF] transition-colors"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="rounded-xl border border-[#445E77] bg-white p-2 shadow-inner">
+        <iframe
+          sandbox=""
+          srcDoc={virtualPreview.html}
+          title={virtualPreview.title || 'Virtual Hardware Preview'}
+          data-testid="jaqk-virtual-print-iframe"
+          className={`w-full border-0 bg-white rounded ${isCardPreview ? 'h-[210px]' : 'h-[310px]'}`}
+        />
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          data-testid="jaqk-virtual-print-browser-btn"
+          onClick={handleVirtualBrowserPrint}
+          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#1054AE] bg-[#1054AE] px-3 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#1054AE]/85 transition-colors"
+        >
+          <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Browser Print</span>
+        </button>
+        <button
+          type="button"
+          data-testid="jaqk-virtual-print-close-btn"
+          onClick={() => setVirtualPreview(null)}
+          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#445E77] bg-[#040D18] px-3 py-2 text-xs font-bold text-[#F2F7FF] hover:border-[#F2F7FF] transition-colors"
+        >
+          <span>Close Preview</span>
+        </button>
+      </div>
+    </section>
+  ) : null;
+
+  if (!showDock) {
+    return virtualDrawerMarkup;
+  }
 
   if (collapsed) {
     return (
-      <div
-        data-testid="jaqk-demo-sandbox-pill"
-        className="fixed bottom-3 right-3 z-[180] pb-[env(safe-area-inset-bottom)]"
-      >
-        <button
-          type="button"
-          onClick={() => toggleCollapsed(false)}
-          aria-expanded="false"
-          aria-label="Expand Club JAQK 24/7 Sample Switcher"
-          title="Expand Club JAQK 24/7 Sample Switcher"
-          className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-blue-400/50 bg-slate-950/95 px-3.5 py-1.5 text-xs font-bold tracking-wide text-slate-100 shadow-2xl backdrop-blur-md hover:border-blue-300"
+      <>
+        {virtualDrawerMarkup}
+        <div
+          data-testid="jaqk-demo-sandbox-pill"
+          className="fixed bottom-3 right-3 z-[180] pb-[env(safe-area-inset-bottom)]"
         >
-          <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse" aria-hidden="true" />
-          <span>CLUB JAQK SAMPLE</span>
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-blue-300">
-            PIN: 1234
-          </span>
-          <span className="inline-flex items-center gap-0.5 text-blue-300">
-            <span>Show</span>
-            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-          </span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => toggleCollapsed(false)}
+            aria-expanded="false"
+            aria-label="Expand Club JAQK 24/7 Sample Switcher"
+            title="Expand Club JAQK 24/7 Sample Switcher"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-blue-400/50 bg-slate-950/95 px-3.5 py-1.5 text-xs font-bold tracking-wide text-slate-100 shadow-2xl backdrop-blur-md hover:border-blue-300"
+          >
+            <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse" aria-hidden="true" />
+            <span>CLUB JAQK SAMPLE</span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-blue-300">
+              PIN: 1234
+            </span>
+            <span className="inline-flex items-center gap-0.5 text-blue-300">
+              <span>Show</span>
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </button>
+        </div>
+      </>
     );
   }
 
   return (
-    <aside
-      data-testid="jaqk-demo-sandbox-bar"
-      aria-label="Club JAQK 24/7 Sample Surface Switcher"
-      className="fixed inset-x-0 bottom-0 z-[180] pointer-events-none px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pb-[max(0.625rem,env(safe-area-inset-bottom))]"
-    >
+    <>
+      {virtualDrawerMarkup}
+      <aside
+        data-testid="jaqk-demo-sandbox-bar"
+        aria-label="Club JAQK 24/7 Sample Surface Switcher"
+        className="fixed inset-x-0 bottom-0 z-[180] pointer-events-none px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+      >
       <div className="pointer-events-auto mx-auto max-w-7xl rounded-xl border border-slate-700/90 bg-slate-950/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md">
         {toastMsg && (
           <div
@@ -986,7 +1541,7 @@ export default function ClubJaqkDemoSandboxBar() {
 
         {/* Responsive 2-tier mobile/tablet dock & single-row desktop dock: 8-surface <nav> never collapses to 0px and Hide stays pinned in viewport */}
         <div className="flex flex-col gap-1.5 xl:flex-row xl:items-center xl:gap-2">
-          {/* Tier 1: Compact Identity Badge + 8-Surface Horizontal Strip */}
+          {/* Tier 1: Compact Identity Badge + Persona-Ordered Surface Strip */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <div className="hidden md:flex shrink-0 items-center gap-1.5">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-[11px] font-extrabold tracking-wider text-blue-300 whitespace-nowrap">
@@ -1003,16 +1558,23 @@ export default function ClubJaqkDemoSandboxBar() {
               className="flex min-w-[180px] flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5"
               style={{ scrollbarWidth: 'none' }}
             >
-              {DEMO_SURFACES.map(({ label, href, Icon }) => {
-                const isActive = router.pathname === href;
+              {orderedSurfaces.map(({ key, label, href, Icon, testId, isTdConsole, isClockTv, isRecommended }) => {
+                const isActive = isTdConsole
+                  ? Boolean(router.pathname?.startsWith('/commander/td/'))
+                  : isClockTv
+                    ? Boolean(router.pathname?.endsWith('/clock-display'))
+                    : router.pathname === href;
                 return (
                   <Link
-                    key={href}
+                    key={key}
                     href={href}
+                    {...(testId ? { 'data-testid': testId } : {})}
                     className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
                       isActive
                         ? 'border-blue-400 bg-blue-500/20 text-white'
-                        : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                        : isRecommended
+                          ? 'border-[#1054AE]/75 bg-[#0A1829] text-[#F2F7FF] hover:border-blue-400 hover:text-white'
+                          : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
@@ -1020,30 +1582,6 @@ export default function ClubJaqkDemoSandboxBar() {
                   </Link>
                 );
               })}
-              <Link
-                href={tdConsoleHref}
-                data-testid="jaqk-demo-td-console-link"
-                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
-                  router.pathname?.startsWith('/commander/td/')
-                    ? 'border-blue-400 bg-blue-500/20 text-white'
-                    : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
-                }`}
-              >
-                <Sliders className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
-                <span>TD Console</span>
-              </Link>
-              <Link
-                href={clockTvHref}
-                data-testid="jaqk-demo-clock-tv-link"
-                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
-                  router.pathname?.endsWith('/clock-display')
-                    ? 'border-blue-400 bg-blue-500/20 text-white'
-                    : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
-                }`}
-              >
-                <Clock className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
-                <span>Clock TV</span>
-              </Link>
             </nav>
           </div>
 
@@ -1054,6 +1592,30 @@ export default function ClubJaqkDemoSandboxBar() {
               className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5"
               style={{ scrollbarWidth: 'none' }}
             >
+            <select
+              value={rolePersona}
+              onChange={handleRolePersonaChange}
+              aria-label="Select Buyer Role Persona"
+              data-testid="jaqk-role-persona-select"
+              className="h-[32px] max-w-[146px] shrink-0 rounded-lg border border-[#1054AE]/80 bg-[#0A1829] px-2 text-xs font-bold text-[#F2F7FF] focus:border-blue-400 focus:outline-none"
+            >
+              {JAQK_ROLE_PERSONAS.map((persona) => (
+                <option key={persona.id} value={persona.id}>
+                  {persona.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={handleTryLiveAction}
+              data-testid="jaqk-try-live-action-btn"
+              title={`Try Live Action: ${activePersonaConfig.actionLabel}`}
+              className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1054AE] bg-[#1054AE] px-2.5 py-1 text-xs font-bold text-[#F2F7FF] whitespace-nowrap hover:bg-[#1054AE]/85 transition-colors"
+            >
+              <Play className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{activePersonaConfig.actionLabel}</span>
+            </button>
             <button
               type="button"
               onClick={handleResetFloor}
@@ -1159,6 +1721,7 @@ export default function ClubJaqkDemoSandboxBar() {
                   onClick={() => {
                     setShowShiftTryout(false);
                     setShowOwnerProposal(false);
+                    setShowCloneRoom(false);
                     setProposalError(null);
                     setShowGmTour((prev) => !prev);
                   }}
@@ -1267,6 +1830,142 @@ export default function ClubJaqkDemoSandboxBar() {
                         );
                       })}
                     </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="relative inline-flex shrink-0 items-center">
+                <button
+                  type="button"
+                  onClick={toggleCloneRoomPopover}
+                  data-testid="jaqk-clone-room-btn"
+                  aria-expanded={showCloneRoom}
+                  aria-label="Clone Into My Room"
+                  title="Clone Club JAQK Configuration Into Your Poker Room"
+                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors ${
+                    showCloneRoom
+                      ? 'border-[#1054AE] bg-[#1054AE] text-[#F2F7FF]'
+                      : 'border-[#1054AE] bg-[#1054AE]/25 text-[#F2F7FF] hover:bg-[#1054AE]/40'
+                  }`}
+                >
+                  <Building2 className="h-3.5 w-3.5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
+                  <span>Clone Into My Room</span>
+                </button>
+
+                {showCloneRoom && (
+                  <div
+                    data-testid="jaqk-clone-room-popover"
+                    className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-80 max-w-[calc(100vw-1.5rem)] z-[185] rounded-xl border border-[#445E77] bg-[#0A1829]/98 p-3.5 shadow-2xl backdrop-blur-md text-[#F2F7FF]"
+                  >
+                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[#2A4560] pb-2">
+                      <div>
+                        <p className="text-xs font-extrabold tracking-wide text-[#F2F7FF]">
+                          Clone Into My Room
+                        </p>
+                        <p className="text-[11px] font-medium text-[#BDD0E2]">
+                          Pre-Fill Your Tables, Games, And 14-Day Trial
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCloneRoom(false);
+                          setCloneError(null);
+                        }}
+                        aria-label="Close Clone Room Form"
+                        title="Close Clone Room Form"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#445E77] bg-[#040D18] text-[#F2F7FF] hover:border-[#F2F7FF]"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {cloneSuccessHref ? (
+                      <div data-testid="jaqk-clone-room-success" className="space-y-2.5">
+                        <div className="rounded-lg border border-[#1054AE] bg-[#1054AE]/20 px-3 py-2.5 text-xs font-semibold text-[#F2F7FF]">
+                          <p className="font-bold">Custom Room Blueprint Ready</p>
+                          <p className="mt-0.5 text-[11px] text-[#BDD0E2]">
+                            Your Venue Details Are Saved For Instant Setup.
+                          </p>
+                        </div>
+                        <a
+                          href={cloneSuccessHref}
+                          data-testid="jaqk-clone-room-continue-link"
+                          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#1054AE] bg-[#1054AE] px-3 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#1054AE]/85 transition-colors"
+                        >
+                          <span>Continue To Pre-Filled Setup</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </a>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleCloneRoomSubmit} className="space-y-2.5">
+                        <div>
+                          <label
+                            htmlFor="jaqk-clone-room-name"
+                            className="mb-1 block text-[11px] font-bold text-[#BDD0E2]"
+                          >
+                            Poker Room Or Club Name
+                          </label>
+                          <input
+                            ref={cloneVenueInputRef}
+                            id="jaqk-clone-room-name"
+                            type="text"
+                            maxLength={120}
+                            value={cloneVenueName}
+                            onChange={(e) => {
+                              setCloneVenueName(e.target.value);
+                              if (cloneError) setCloneError(null);
+                            }}
+                            placeholder="Enter Poker Room Or Club Name"
+                            aria-label="Poker Room Or Club Name"
+                            data-testid="jaqk-clone-room-name-input"
+                            className="h-[44px] w-full rounded-lg border border-[#445E77] bg-[#040D18] px-3 text-xs font-medium text-[#F2F7FF] placeholder:text-[#BDD0E2]/70 focus:border-[#1054AE] focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="jaqk-clone-room-contact"
+                            className="mb-1 block text-[11px] font-bold text-[#BDD0E2]"
+                          >
+                            Work Email Or Mobile
+                          </label>
+                          <input
+                            id="jaqk-clone-room-contact"
+                            type="text"
+                            value={cloneContact}
+                            onChange={(e) => {
+                              setCloneContact(e.target.value);
+                              if (cloneError) setCloneError(null);
+                            }}
+                            placeholder="Manager Email Or 10-Digit Mobile"
+                            aria-label="Work Email Or Mobile"
+                            data-testid="jaqk-clone-room-contact-input"
+                            className="h-[44px] w-full rounded-lg border border-[#445E77] bg-[#040D18] px-3 text-xs font-medium text-[#F2F7FF] placeholder:text-[#BDD0E2]/70 focus:border-[#1054AE] focus:outline-none"
+                          />
+                        </div>
+
+                        {cloneError && (
+                          <p
+                            role="alert"
+                            data-testid="jaqk-clone-room-error"
+                            className="rounded-lg border border-red-500/50 bg-red-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-red-200"
+                          >
+                            {cloneError}
+                          </p>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={cloneSubmitting}
+                          data-testid="jaqk-clone-room-submit-btn"
+                          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#1054AE] bg-[#1054AE] px-3 py-2 text-xs font-bold text-[#F2F7FF] transition-colors hover:bg-[#1054AE]/85 disabled:opacity-60"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{cloneSubmitting ? 'Starting Custom Room...' : 'Start My Custom Room'}</span>
+                        </button>
+                      </form>
+                    )}
                   </div>
                 )}
               </div>
@@ -1618,6 +2317,7 @@ export default function ClubJaqkDemoSandboxBar() {
           </div>
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

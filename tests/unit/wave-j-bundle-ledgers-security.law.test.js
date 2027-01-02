@@ -504,6 +504,7 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
     'pages/api/venues/index.js',
     'pages/api/waitlist/eta.js',
     'pages/api/demo/jaqk-launch.js',
+    'pages/api/demo/jaqk-onboarding-lead.js',
     'pages/api/demo/jaqk-status.js',
   ]);
 

@@ -8,6 +8,10 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { broadcastDealerRotationSync } from '../../../../src/lib/commander/dealerRotationSync';
 import { rerouteOpenServiceRequestsOnSeatMove } from '../../../../src/lib/commander/serviceRequestReroute';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  isClubJaqkProtectedDemoMutation,
+} from '../../../../src/lib/commander/clubJaqkDemo24x7';
 
 const FEEDER_BREAK_UNAVAILABLE = 'Breaking A Feeder Into Its Main Game Is Not Ready Yet. Move The Players One At A Time.';
 
@@ -42,6 +46,30 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: { message: 'Invalid Game ID.' } });
     }
     if (staff.venue_id == null) return res.status(403).json({ success: false, error: { message: 'Room Staff Required' } });
+    if (
+      body.dry_run !== true
+      && isClubJaqkProtectedDemoMutation(req, staff, staff.venue_id)
+    ) {
+      const { data: activeCashRows, error: activeCashErr } = await getSupabase()
+        .from('commander_games')
+        .select('id')
+        .eq('venue_id', staff.venue_id)
+        .in('status', ['running', 'waiting', 'breaking'])
+        .limit(20);
+      if (activeCashErr) {
+        console.warn('[games/break] demo cash count warning:', activeCashErr.message || activeCashErr);
+      }
+      if (activeCashErr || (Array.isArray(activeCashRows) ? activeCashRows.length : 0) <= 6) {
+        return res.status(200).json({
+          success: true,
+          data: {
+            dry_run: true,
+            demo_protected: true,
+            message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+          },
+        });
+      }
+    }
     if (body.dry_run !== true && (!body.request_id || !body.expected)) {
       return res.status(409).json({ success: false, error: { message: 'Refresh And Review The Break Before Confirming.' } });
     }

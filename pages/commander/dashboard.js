@@ -14,11 +14,9 @@ import { homeHostEnabled } from '../../src/lib/home-games/hostSummary';
 const HomeHost = dynamic(() => import('../../src/components/commander/dashboard/HomeHost'), {
   ssr: false, loading: () => <p role="status">Loading Home Game...</p>
 });
-import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { ArrowRight, ChevronRight, Info, Lock, ShieldAlert, Sparkles, Home, Layers, Users, Monitor, ChartNoAxesColumn, Settings, BadgeHelp } from 'lucide-react';
-import PokerToolArtwork from '../../src/components/commander/dashboard/PokerToolArtwork';
+import { ArrowRight, Info, ShieldAlert, Sparkles } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { canAccessRoute, hasFeature } from '../../src/lib/commander/tierConfig';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
@@ -50,6 +48,14 @@ const DisplayWallArtwork = dynamic(() => import('../../src/components/commander/
 const TvOfflineAlert = dynamic(() => import('../../src/components/commander/dashboard/TvOfflineAlert'), { ssr: false });
 const DashboardPulseBar = dynamic(
   () => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.DashboardPulseBar),
+  { ssr: false }
+);
+const DashboardSidebar = dynamic(
+  () => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.DashboardSidebar),
+  { ssr: false }
+);
+const DashboardSearchResults = dynamic(
+  () => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.DashboardSearchResults),
   { ssr: false }
 );
 
@@ -230,7 +236,9 @@ export default function CommanderDashboard() {
   const venueTimeZone = useVenueTimeZone();
 
   useEffect(() => {
-    busEmit.sessionStart('commander-dashboard');
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit?.sessionStart?.('commander-dashboard'))
+      .catch(() => {});
     document.body.classList.add('cmd-cobalt-dashboard');
     return () => document.body.classList.remove('cmd-cobalt-dashboard');
   }, []);
@@ -502,21 +510,8 @@ export default function CommanderDashboard() {
 
   const handleFeatureClick = useCallback((feat) => {
     if (feat?.themeCommand) {
-      import('@smarter-poker/commander-shared/lib/commander/themeMode')
-        .then((m) => {
-          m.triggerThemeTransition();
-          if (feat.themeCommand === 'reset') {
-            m.clearStoredThemeOverride();
-          } else if (feat.themeCommand === 'high_contrast') {
-            m.writeHighContrast(!m.readHighContrast());
-          } else if (feat.themeCommand === 'night_dim') {
-            m.writeNightDim(!m.readNightDim());
-          } else {
-            m.writeStoredThemeMode(feat.themeCommand);
-          }
-          m.syncCurrentDocumentTheme();
-          setSearchQuery('');
-        })
+      import('../../src/components/commander/dashboard/DashboardLive')
+        .then((m) => m.applyDashboardThemeCommand(feat.themeCommand, () => setSearchQuery('')))
         .catch(() => {});
       return;
     }
@@ -581,16 +576,6 @@ export default function CommanderDashboard() {
     return features.length ? { ...card, features } : null;
   }, [activeCard, staffRole]);
   const featureIsLocked = feature => tierKnown && !canAccessRoute(currentTier, stripQuery(feature.href));
-  const renderFeature = (feature, extraClass = '') => {
-    const locked = !feature.themeCommand && featureIsLocked(feature);
-    const count = feature.themeCommand ? 0 : (tileBadges[stripQuery(feature.href)] || 0);
-    return (
-      <button key={feature.themeCommand ? `theme-${feature.themeCommand}` : feature.href} type="button" className={`${styles.feature} ${extraClass}`} onClick={() => handleFeatureClick(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
-        <PokerToolArtwork feature={feature} className={styles.featureArtwork} /><span className={styles.featureLabel}>{feature.label}</span>
-        {locked ? <Lock size={14} aria-hidden="true" /> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}</span> : <ChevronRight size={16} aria-hidden="true" />}
-      </button>
-    );
-  };
 
   if (!staff) {
     return (
@@ -619,14 +604,17 @@ export default function CommanderDashboard() {
       <CommanderLayout dashboardHelp={dashboardHelp} dashboardVenueName={venueName} title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
-          <aside className={styles.sidebar} aria-label="Room Navigation">
-            <button type="button" className={styles.sidebarActive} onClick={() => { if (activeCard) closeTools(); setSearchQuery(''); }}><Home size={20} />Dashboard</button>
-            {availableCardIds.some(id => ['waitlist','tournaments','floor'].includes(id)) && <details className={styles.roomNav}><summary><Layers size={20} />Room Tools<ChevronRight size={16} /></summary>{filteredCards.filter(card => ['waitlist','tournaments','floor'].includes(card.id)).map(card => <button key={card.id} type="button" onClick={() => openTools(card.id)}>{card.title}</button>)}</details>}
-            {[[ 'staff', Users, 'Staff & Operations'], ['displays', Monitor, 'Promotions & Displays'], ['reports', ChartNoAxesColumn, 'Reports & System']].map(([id, Icon, title]) => availableCardIds.includes(id) && <button key={id} type="button" onClick={() => openTools(id)}><Icon size={20} />{title}<ChevronRight size={16} /></button>)}
-            {canRoleAccessRoute(staffRole, '/commander/settings') && <button type="button" onClick={() => router.push('/commander/settings')}><Settings size={20} />Settings<ChevronRight size={16} /></button>}
-            <button type="button" onClick={() => document.querySelector('[data-dashboard-help] button')?.click()}><BadgeHelp size={20} />Help &amp; Support<ChevronRight size={16} /></button>
-            <div className={styles.sidebarBrand} aria-hidden="true"><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/sidebar-brand-approved.webp`} alt="" width="86" height="95" /><strong>Club Commander</strong><small>Powered By Smarter.Poker</small></div>
-          </aside>
+          <DashboardSidebar
+            activeCard={activeCard}
+            availableCardIds={availableCardIds}
+            filteredCards={filteredCards}
+            staffRole={staffRole}
+            assetPrefix={ASSET_PREFIX}
+            onCloseTools={closeTools}
+            onClearSearch={() => setSearchQuery('')}
+            onOpenTools={openTools}
+            onNavigateSettings={() => router.push('/commander/settings')}
+          />
           <main className={styles.workspace}>
           {!staff.venue_id && <div className={styles.onboarding} role="status"><Info size={17} aria-hidden="true" /><span>No Venue Assigned Yet. Complete Venue Setup To Unlock Live Floor Tools.</span><button type="button" onClick={() => router.push('/commander/onboarding')}>Set Up Venue</button></div>}
           <DashboardPulseBar
@@ -648,7 +636,12 @@ export default function CommanderDashboard() {
           {staff.venue_id && showAnomalyRadar && <div className={styles.radar}><AnomalyRadarPanel venueId={staff.venue_id} compact /></div>}
           <h2 className={styles.sectionHeading}>{normalizedQuery ? 'Search Results' : 'Explore Your Room'}</h2>
           {normalizedQuery ? (
-            <div className={styles.searchResults}>{flatMatches.length ? flatMatches.map(feature => renderFeature(feature, styles.searchFeature)) : <p className={styles.empty}>No Tools Match Your Search.</p>}</div>
+            <DashboardSearchResults
+              flatMatches={flatMatches}
+              tileBadges={tileBadges}
+              featureIsLocked={featureIsLocked}
+              onSelectFeature={handleFeatureClick}
+            />
           ) : (
             <div className={styles.cards}>
               {filteredCards.map((card, index) => {

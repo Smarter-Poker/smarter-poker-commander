@@ -131,6 +131,7 @@ test('LAW-RC03 (A6 Cross-Tenant Isolation Gate): Cross-venue vouchers, regional 
     'pages/api/public/venue-inquiry.js',
     'pages/api/verify-sms.js',
     'pages/api/demo/jaqk-launch.js',
+    'pages/api/demo/jaqk-onboarding-lead.js',
   ]);
   const walletLivePush = read('src/lib/commander/walletLivePush.js');
   assert.match(walletLivePush, /timingSafeEqual/, 'walletLivePush.js verifyApplePassRequestAuth must enforce constant-time timingSafeEqual');

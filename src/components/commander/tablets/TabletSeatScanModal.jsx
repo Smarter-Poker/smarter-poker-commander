@@ -74,6 +74,11 @@ import {
   removePendingAction,
   retryPendingAction,
 } from '../../../lib/commander/offlineActionQueue';
+import {
+  JAQK_SAMPLE_PLAYER_CARDS,
+  JAQK_SAMPLE_STAFF_BADGE,
+  isClubJaqkDemoBrowserSession,
+} from '../../../lib/commander/clubJaqkDemoSession';
 
 export const RAPID_SEAT_STORAGE_KEY = 'commander_tablet_rapid_seat';
 export const RAPID_SEAT_BANNER_MS = 900;
@@ -521,7 +526,7 @@ export default function TabletSeatScanModal({
     } catch { /* ignore */ }
   };
 
-  const seatByCode = useCallback(async (rawCode, { moveExisting = false, confirmReplace = false, scanSource = 'manual_code' } = {}) => {
+  const seatByCode = useCallback(async (rawCode, { moveExisting = false, confirmReplace = false, forcePlayer = false, scanSource = 'manual_code' } = {}) => {
     const normalized = seatScanCode(rawCode);
     if (!normalized || busyRef.current) return;
     busyRef.current = true;
@@ -541,7 +546,7 @@ export default function TabletSeatScanModal({
 
     // Dealer Badge QR Scan (STAFF-... or explicit scanIntent='dealer' mode) logs dealer down cleanly at this table
     const classified = classifyHardwareScan(normalized);
-    const isDealerScan = (scanIntent === 'dealer' || isStaffBadgeScan(classified)) && !moveExisting;
+    const isDealerScan = !forcePlayer && (scanIntent === 'dealer' || isStaffBadgeScan(classified)) && !moveExisting;
 
     try {
       const targetSeatNum = selectedSeatRef.current;
@@ -1141,6 +1146,7 @@ export default function TabletSeatScanModal({
   // A tournament seat is sold at the cage. Here the dealer only checks who sat down.
   const verifyOnly = isTournament && scanIntent !== 'dealer';
   const hasStaffSession = Boolean(getStaffSession());
+  const isJaqkDemoSession = typeof window !== 'undefined' && isClubJaqkDemoBrowserSession();
 
   return (
     <SatinDialog
@@ -1741,6 +1747,43 @@ export default function TabletSeatScanModal({
           )}
 
           <div className="border-t border-[#445E77] pt-3">
+            {isJaqkDemoSession && (
+              <div
+                data-testid="jaqk-tablet-seat-sample-picker"
+                className="mb-3 rounded-xl border border-[#1054AE]/70 bg-[#040D18] p-2.5 space-y-2"
+              >
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#BDD0E2]">
+                  Sample Instant Scan
+                </p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card, idx) => (
+                    <SatinButton
+                      key={card.code}
+                      variant="secondary"
+                      size="sm"
+                      data-testid={`jaqk-sample-seat-player-${idx}`}
+                      onClick={() => seatByCode(card.code, { scanSource: 'demo_sample', forcePlayer: true })}
+                      style={{ minHeight: 44 }}
+                      className="w-full px-3 text-xs font-bold flex items-center justify-between gap-2"
+                    >
+                      <span>{`Seat Sample Player · ${card.label}`}</span>
+                      <span className="text-[11px] font-mono text-[#BDD0E2]">{card.cardNumber}</span>
+                    </SatinButton>
+                  ))}
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    data-testid="jaqk-sample-push-dealer"
+                    onClick={() => seatByCode(JAQK_SAMPLE_STAFF_BADGE.code, { scanSource: 'demo_sample' })}
+                    style={{ minHeight: 44 }}
+                    className="w-full px-3 text-xs font-bold flex items-center justify-between gap-2"
+                  >
+                    <span>{`Push-In Sample Dealer · ${JAQK_SAMPLE_STAFF_BADGE.label}`}</span>
+                    <span className="text-[11px] font-mono text-[#BDD0E2]">{JAQK_SAMPLE_STAFF_BADGE.code}</span>
+                  </SatinButton>
+                </div>
+              </div>
+            )}
             <p className="text-xs text-[#BDD0E2] mb-1.5">Or Scan With Reader / Enter Card Code:</p>
             <div className="flex gap-2">
               <input

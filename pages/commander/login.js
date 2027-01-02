@@ -286,6 +286,26 @@ export default function CommanderLogin() {
 
     async function checkExistingSession() {
       try {
+        const hasJaqkDeepLink =
+          String(router.query.demo || '').toLowerCase() === 'jaqk'
+          || (typeof window !== 'undefined'
+            && (/[?&]demo=jaqk(?:&|$)/i.test(window.location.search || '')
+              || Boolean(window.sessionStorage?.getItem('jaqk_dl'))
+              || /[?&]demo=jaqk(?:&|$)/i.test(window.sessionStorage?.getItem('commander_return_url') || '')));
+        if (hasJaqkDeepLink) {
+          const { runJaqkDeepLinkAutoSignIn } = await import('../../src/components/commander/demo/ClubJaqkDemoSandboxBar');
+          const dlOutcome = await runJaqkDeepLinkAutoSignIn({ routerQuery: router.query });
+          if (dlOutcome?.triggered && !dlOutcome?.error) {
+            stopTimers();
+            return;
+          }
+          if (dlOutcome?.error) {
+            setError(dlOutcome.error);
+            stopTimers();
+            setCheckingSession(false);
+            return;
+          }
+        }
         const helpers = await loadLoginHelpers();
         helpers.restoreDashboardCategory(window.sessionStorage, document.referrer, window.location.origin);
         pendingBridgeQuery = helpers.dashboardBridgeQuery(window.sessionStorage);

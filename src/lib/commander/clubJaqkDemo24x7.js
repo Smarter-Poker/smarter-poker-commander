@@ -42,11 +42,25 @@ import {
   checkClubJaqk24x7FloorFreshness,
   syncClubJaqkSecondaryModules,
 } from './clubJaqkDemoSecondaryModules';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  JAQK_SERVICE_MENU_SPECS,
+  JAQK_REWARD_STORE_SPECS,
+  buildClubJaqkTop6PayoutStructure,
+  isClubJaqkProtectedDemoMutation,
+  syncClubJaqkEnterpriseModules,
+} from './clubJaqkDemoEnterpriseModules';
 
 export {
   JAQK_SAFE_AVATAR_URL,
   checkClubJaqk24x7FloorFreshness,
   syncClubJaqkSecondaryModules,
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  JAQK_SERVICE_MENU_SPECS,
+  JAQK_REWARD_STORE_SPECS,
+  buildClubJaqkTop6PayoutStructure,
+  isClubJaqkProtectedDemoMutation,
+  syncClubJaqkEnterpriseModules,
 };
 
 export {
@@ -542,13 +556,12 @@ export const JAQK_TDA_16_BLIND_STRUCTURE = Object.freeze([
 ]);
 
 export const JAQK_PAYOUT_STRUCTURE = Object.freeze([
-  { place: 1, percentage: 35 },
-  { place: 2, percentage: 22 },
-  { place: 3, percentage: 15 },
-  { place: 4, percentage: 11 },
-  { place: 5, percentage: 8 },
-  { place: 6, percentage: 5 },
-  { place: 7, percentage: 4 },
+  { place: 1, percentage: 35, amount: 3500 },
+  { place: 2, percentage: 22, amount: 2200 },
+  { place: 3, percentage: 16, amount: 1600 },
+  { place: 4, percentage: 12, amount: 1200 },
+  { place: 5, percentage: 9, amount: 900 },
+  { place: 6, percentage: 6, amount: 600 },
 ]);
 
 export const JAQK_SAMPLE_FINAL_PAYOUTS = Object.freeze([

@@ -17,11 +17,10 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
@@ -51,20 +50,6 @@ const TablesPitToolsMenu = dynamic(
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
-
-const C_BLUE = '#1054AE';
-const BG_BLUE = 'rgba(16, 84, 174,0.15)';
-const STATUS_COLORS = {
-  available: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Available' },
-  in_use: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'In Use' },
-  reserved: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Reserved' },
-  maintenance: { bg: 'rgba(239,68,68,0.15)', border: '#EF4444', text: '#EF4444', label: 'Maintenance' },
-};
-
-const PURPOSE_COLORS = {
-  cash_game: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Cash Game' },
-  tournament: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Tournament' },
-};
 
 
 
@@ -191,23 +176,6 @@ export default function CommanderTablesPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [pitToolsOpen, showAddModal, showBulkCreditModal, seatDrawer, maintenanceTable, historyTable]);
 
-  useEffect(() => {
-    if (!pitToolsOpen) return undefined;
-    const onOutsideClick = (e) => {
-      if (pitToolsMenuRef.current && !pitToolsMenuRef.current.contains(e.target)) {
-        setPitToolsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onOutsideClick);
-    return () => document.removeEventListener('mousedown', onOutsideClick);
-  }, [pitToolsOpen]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
-
   // Check staff session (never return Promise from useEffect)
   useEffect(() => {
     const goLogin = () => router.push('/commander/login').catch(() => {});
@@ -236,108 +204,31 @@ export default function CommanderTablesPage() {
     }
   }, [router]);
 
-  // Fetch tables + games + batched sessions + rotations + floor calls
+  // Fetch tables + games + batched sessions + rotations + floor calls via shared lazy tableActions chunk
   const readTables = useCallback(async (signal) => {
     if (!venueId) return;
-    const sigOpt = { signal };
-    const outdated = () => signal.aborted;
-    let tablesArr;
-    try {
-      const [tablesRes, gamesRes] = await Promise.all([
-        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
-        commanderFetch(`/api/commander/games/venue/${venueId}`, sigOpt),
-      ]);
-      const [tableFeed, gameFeed] = await Promise.all([tablesRes.json(), gamesRes.json()]);
-      if (outdated()) return;
-      if (!tablesRes.ok || !tableFeed.success || !gamesRes.ok || !gameFeed.success) {
-        throw new Error('Could Not Refresh Tables And Games.');
-      }
-      const tableData = apiData(tableFeed);
-      tablesArr = Array.isArray(tableFeed.data) ? tableFeed.data : asArray(tableData.tables);
-      if (tableData.venue_logo_url) setVenueLogoUrl(tableData.venue_logo_url);
-      if (tableData.venue_name) {
-        setVenue((prev) => ({ ...(prev || {}), id: venueId, name: tableData.venue_name }));
-      }
-      const gamesArr = Array.isArray(gameFeed.data) ? gameFeed.data : asArray(apiData(gameFeed).games);
-      setTables(tablesArr);
-      setGames(gamesArr);
-      setLoadError(null);
-      markLoaded();
-    } catch (err) {
-      if (!outdated()) {
-        // After the first load a failed refresh keeps the last tables on screen.
-        if (!keepLastGood()) setLoadError('Could Not Refresh Tables And Games. Tap To Retry.');
-        setLoading(false);
-      }
-      return;
-    }
-
-    const unavailable = [];
-    // Batched sessions fetch (eliminates N+1 HTTP storm)
-    try {
-      const activeNums = tablesArr
-        .filter((t) => t.status === 'in_use')
-        .map((t) => t.table_number ?? t.number)
-        .filter((n) => n !== undefined && n !== null);
-      if (activeNums.length > 0) {
-        const batchJson = await commanderFetchJSON(
-          `/api/commander/dealer/sessions-batch?tables=${activeNums.join(',')}&venue_id=${venueId}`,
-          sigOpt
-        );
-        if (outdated()) return;
-        if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
-          fetchedAtRef.current = Date.now();
-          setSessions(batchJson.data);
-        } else unavailable.push('Seat Sessions');
-      } else {
-        setSessions({});
-      }
-    } catch (e) {
-      if (!outdated()) unavailable.push('Seat Sessions');
-    }
-
-    if (outdated()) return;
-
-    // Active dealer rotations + active floor calls in parallel
-    try {
-      const [rotRes, fcRes] = await Promise.all([
-        commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, sigOpt)
-          .then((r) => r.json().catch(() => ({})))
-          .catch(() => ({})),
-        commanderFetch(`/api/commander/floor-calls?venue_id=${venueId}`, sigOpt)
-          .then((r) => r.json().catch(() => ({})))
-          .catch(() => ({})),
-      ]);
-
-      if (outdated()) return;
-      if (rotRes?.success) {
-        const rots = rotRes.data?.rotations || rotRes.data || [];
-        const map = {};
-        (Array.isArray(rots) ? rots : []).forEach((r) => {
-          if (r.table_number && !r.ended_at) {
-            map[r.table_number] = r.dealer_name || r.commander_dealers?.name || 'Dealer';
-          }
-        });
-        setDealerMap(map);
-      } else unavailable.push('Dealer Assignments');
-
-      if (fcRes?.success) {
-        const fcList = asArray(fcRes?.data);
-        const fcMap = {};
-        fcList.forEach((c) => {
-          if (c.table_number && ['pending', 'acknowledged', 'en_route'].includes(c.status)) {
-            fcMap[c.table_number] = (fcMap[c.table_number] || 0) + 1;
-          }
-        });
-        setFloorCallMap(fcMap);
-      } else unavailable.push('Floor Calls');
-    } catch (err) {
-      if (!outdated()) unavailable.push('Dealer Assignments', 'Floor Calls');
-    }
-    if (!outdated()) {
-      setMissingFeeds(unavailable);
-      setLoading(false);
-    }
+    const { loadCommanderTablesRoom } = await import('../../src/lib/commander/tableActions');
+    return loadCommanderTablesRoom({
+      venueId,
+      signal,
+      commanderFetch,
+      commanderFetchJSON,
+      sessionsBatchPrefix: '/api/commander/dealer/sessions-batch?tables=',
+      floorCallsPath: '/api/commander/floor-calls',
+      fetchedAtRef,
+      markLoaded,
+      keepLastGood,
+      setVenueLogoUrl,
+      setVenue,
+      setTables,
+      setGames,
+      setLoadError,
+      setLoading,
+      setSessions,
+      setDealerMap,
+      setFloorCallMap,
+      setMissingFeeds,
+    });
   }, [venueId, markLoaded, keepLastGood]);
 
   const fetchTables = useCallback(() => tableRefresh.current?.refresh(), []);
@@ -525,23 +416,6 @@ export default function CommanderTablesPage() {
   const activeTables = paginatedTables.filter((t) => getGameForTable(t));
   const idleTables = paginatedTables.filter((t) => !getGameForTable(t));
 
-  // Resolve active drawer props
-  const drawerTable = seatDrawer ? tables.find((t) => t.id === seatDrawer.tableId) || null : null;
-  const drawerGame = drawerTable ? getGameForTable(drawerTable) : null;
-  const drawerSessions = drawerTable ? (sessions[drawerTable.table_number] || []) : [];
-  const drawerHeldMap = (drawerTable?.features && typeof drawerTable.features.held_seats === 'object' && drawerTable.features.held_seats) || {};
-  const drawerSeatSession = seatDrawer && drawerTable
-    ? (drawerSessions.find((s) => Number(s.seat_number) === Number(seatDrawer.seatNumber))
-      || (drawerTable.seats || []).find((s) => Number(s.seat_number) === Number(seatDrawer.seatNumber) && s.status === 'occupied')
-      || null)
-    : null;
-  const drawerOccupiedNums = drawerTable
-    ? [...new Set([
-      ...drawerSessions.map((s) => Number(s.seat_number)),
-      ...(drawerTable.seats || []).filter((s) => s.status === 'occupied').map((s) => Number(s.seat_number)),
-    ].filter(Boolean))]
-    : [];
-
   return (
     <CommanderLayout title={`Table Management | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=floor">
       <>
@@ -603,6 +477,7 @@ export default function CommanderTablesPage() {
                 {pitToolsOpen && (
                   <TablesPitToolsMenu
                     onClose={() => setPitToolsOpen(false)}
+                    containerRef={pitToolsMenuRef}
                     opsToolsRef={opsToolsRef}
                     onOpenAiBalance={() => { setBalanceAdvisorTab('advisor'); setShowBalanceAdvisor(true); }}
                     onOpenBreakSolver={() => { setBalanceAdvisorTab('break_solver'); setShowBalanceAdvisor(true); }}
@@ -1034,7 +909,6 @@ export default function CommanderTablesPage() {
                                 maxSeats={maxSeats}
                                 nowMs={nowMs}
                                 actionLoading={actionLoading}
-                                statusColors={STATUS_COLORS}
                                 onCloseGame={handleCloseGame}
                                 onNavigateTableDetail={(id) => router.push(`/commander/table/${id}`)}
                                 onNavigateDealerTablet={(num) => router.push(`/commander/dealer/${num}`)}
@@ -1053,8 +927,6 @@ export default function CommanderTablesPage() {
                   section="idleGrid"
                   idleTables={idleTables}
                   selectedTableId={selectedTableId}
-                  statusColors={STATUS_COLORS}
-                  purposeColors={PURPOSE_COLORS}
                   onSelectTable={setSelectedTableId}
                   onOpenMaintenance={(t) => setMaintenanceTable(t)}
                   onOpenHistory={(t) => setHistoryTable(t)}
@@ -1063,8 +935,6 @@ export default function CommanderTablesPage() {
                     <TablesSecondaryModals
                       section="idlePanel"
                       selectedTable={selectedTable}
-                      purposeColors={PURPOSE_COLORS}
-                      statusColors={STATUS_COLORS}
                       actionLoading={actionLoading}
                       onClose={() => { setSelectedTableId(null); }}
                       onStartGame={() => router.push({ pathname: '/commander/open-game', query: { tableId: selectedTable.id } })}
@@ -1186,16 +1056,15 @@ export default function CommanderTablesPage() {
         )}
 
         {/* Lazy-Loaded Interactive Seat Action Drawer */}
-        {Boolean(seatDrawer && drawerTable) && (
+        {Boolean(seatDrawer && tables.some((t) => t.id === seatDrawer.tableId)) && (
           <SeatActionDrawer
             open={true}
             onClose={() => setSeatDrawer(null)}
-            table={drawerTable}
-            game={drawerGame}
-            seatNumber={seatDrawer?.seatNumber}
-            session={drawerSeatSession}
-            heldInfo={seatDrawer ? drawerHeldMap[String(seatDrawer.seatNumber)] || null : null}
-            occupiedSeatNumbers={drawerOccupiedNums}
+            tableId={seatDrawer.tableId}
+            seatNumber={seatDrawer.seatNumber}
+            tables={tables}
+            sessions={sessions}
+            getGameForTable={getGameForTable}
             venueId={venueId}
             requestConfirm={requestConfirm}
             onActionComplete={(msg) => {
@@ -1205,10 +1074,6 @@ export default function CommanderTablesPage() {
             onError={(msg) => setToast({ type: 'error', text: msg })}
           />
         )}
-
-        <InlineStyle css={`
-          @keyframes fadeIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
-        `} />
       </>
 
       <TablesSecondaryDrawers

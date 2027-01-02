@@ -19,6 +19,7 @@ import {
   businessDateKey,
   startOfWeekKey,
 } from './businessDate.js';
+import { syncClubJaqkEnterpriseModules } from './clubJaqkDemoEnterpriseModules.js';
 
 const JAQK_VENUE_ID = 1996;
 const JAQK_DEMO_EMAIL = 'demo@clubjaqk.com';
@@ -67,6 +68,9 @@ export async function checkClubJaqk24x7FloorFreshness(
       { data: tourneys, error: tourneyErr },
       { data: highHands, error: hhErr },
       { data: openClocks, error: clockErr },
+      { data: serviceMenuItems, error: serviceMenuErr },
+      { data: rewardStoreItems, error: rewardStoreErr },
+      { data: hardwareTelemetry, error: hardwareErr },
     ] = await Promise.all([
       supabaseAdmin
         .from('commander_venue_settings')
@@ -125,6 +129,23 @@ export async function checkClubJaqk24x7FloorFreshness(
         .eq('venue_id', JAQK_VENUE_ID)
         .is('clock_out', null)
         .limit(25),
+      supabaseAdmin
+        .from('commander_service_menu_items')
+        .select('id')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .eq('is_available', true)
+        .limit(4),
+      supabaseAdmin
+        .from('commander_reward_store_items')
+        .select('id')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .eq('is_active', true)
+        .limit(4),
+      supabaseAdmin
+        .from('commander_hardware_telemetry')
+        .select('id')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .limit(12),
     ]);
 
     if (settingsErr) console.warn('[clubJaqkFastCheck] settings read warning:', settingsErr.message || settingsErr);
@@ -136,6 +157,9 @@ export async function checkClubJaqk24x7FloorFreshness(
     if (tourneyErr) console.warn('[clubJaqkFastCheck] tournaments read warning:', tourneyErr.message || tourneyErr);
     if (hhErr) console.warn('[clubJaqkFastCheck] high hands read warning:', hhErr.message || hhErr);
     if (clockErr) console.warn('[clubJaqkFastCheck] time clock read warning:', clockErr.message || clockErr);
+    if (serviceMenuErr) console.warn('[clubJaqkFastCheck] service menu read warning:', serviceMenuErr.message || serviceMenuErr);
+    if (rewardStoreErr) console.warn('[clubJaqkFastCheck] reward store read warning:', rewardStoreErr.message || rewardStoreErr);
+    if (hardwareErr) console.warn('[clubJaqkFastCheck] hardware telemetry read warning:', hardwareErr.message || hardwareErr);
 
     if (!venueSettings || venueSettings.room_open !== true || venueSettings.show_player_names_on_display !== true) {
       return { fresh: false, reason: 'room_closed_or_privacy_masked' };
@@ -189,6 +213,13 @@ export async function checkClubJaqk24x7FloorFreshness(
     });
     if (clockList.length < 5 || hasStaleShift) {
       return { fresh: false, reason: 'time_clock_stale' };
+    }
+
+    const menuCount = Array.isArray(serviceMenuItems) ? serviceMenuItems.length : 0;
+    const rewardCount = Array.isArray(rewardStoreItems) ? rewardStoreItems.length : 0;
+    const hwCount = Array.isArray(hardwareTelemetry) ? hardwareTelemetry.length : 0;
+    if (menuCount === 0 || rewardCount === 0 || hwCount < 8) {
+      return { fresh: false, reason: 'enterprise_modules_need_seed' };
     }
 
     const liveClock = typeof computeClockState === 'function'
@@ -2122,6 +2153,21 @@ export async function syncClubJaqkSecondaryModules(
       runningGames,
       liveTournamentId,
       completedTournamentId,
+      managerStaffId,
+      cashierStaffId: effectiveCashierId,
+    }),
+    syncClubJaqkEnterpriseModules(supabaseAdmin, {
+      nowDate,
+      nowMs,
+      nowIso,
+      todayChicago,
+      tables,
+      tablesById,
+      runningGames,
+      memberPool,
+      liveTournamentId,
+      completedTournamentId,
+      floorStaffId,
       managerStaffId,
       cashierStaffId: effectiveCashierId,
     }),

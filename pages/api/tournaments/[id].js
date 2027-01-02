@@ -32,6 +32,33 @@ const ACTIVE_TOURNAMENT_STATUSES = ['running', 'paused', 'final_table'];
 const CANCEL_PRE_START_ROLES = [...MANAGER_ROLES, 'dualrate'];
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { isPublicTournamentRow, isClubJaqkSampleVenueId } from '../../../src/lib/commander/publicVisibility';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  isClubJaqkProtectedDemoMutation,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
+
+async function shouldSimulateJaqkTournamentClose(supabase, venueId, currentStatus) {
+  const { data: liveRows, error: liveErr } = await supabase
+    .from('commander_tournaments')
+    .select('id, status')
+    .eq('venue_id', venueId)
+    .in('status', ['running', 'paused', 'final_table', 'registration', 'scheduled'])
+    .limit(30);
+  if (liveErr) {
+    console.warn('[tournaments/id] demo running tournaments check warning:', liveErr.message || liveErr);
+    return true;
+  }
+  const rows = Array.isArray(liveRows) ? liveRows : [];
+  const runningCount = rows.filter((r) => ['running', 'paused', 'final_table'].includes(r.status)).length;
+  const registeringCount = rows.filter((r) => ['registration', 'scheduled'].includes(r.status)).length;
+  if (['running', 'paused', 'final_table'].includes(currentStatus)) {
+    return runningCount <= 2;
+  }
+  if (['registration', 'scheduled'].includes(currentStatus)) {
+    return registeringCount <= 1 || runningCount < 2;
+  }
+  return false;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -236,6 +263,23 @@ async function updateTournament(req, res, id, staff) {
 
     // Verify staff belongs to this venue (fail closed on missing/mismatched venue_id)
     if (denyCrossVenue(res, staff, existing)) return;
+
+    if (
+      (req.body?.status === 'cancelled' || req.body?.status === 'completed')
+      && !['completed', 'cancelled'].includes(existing.status)
+      && isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)
+      && (await shouldSimulateJaqkTournamentClose(getSupabase(), existing.venue_id, existing.status))
+    ) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          dry_run: true,
+          demo_protected: true,
+          tournament: { ...existing, id, status: req.body.status },
+          message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+        },
+      });
+    }
 
     // Targeted settings save (2026-12-14): { settings_patch: { key: value } } changes only
     // those keys, compare-and-set on updated_at, so it can never erase another save.
@@ -547,6 +591,14 @@ async function cancelTournament(req, res, id, staff) {
 
     // Verify staff belongs to this venue (fail closed on missing/mismatched venue_id)
     if (denyCrossVenue(res, staff, existing)) return;
+
+    if (isClubJaqkProtectedDemoMutation(req, staff, existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: 'Canonical Club JAQK Sample Tournaments Cannot Be Deleted In Shared 24/7 Demo Mode.',
+      });
+    }
 
     if (existing.status === 'completed') {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Cannot Cancel A Completed Tournament' } });

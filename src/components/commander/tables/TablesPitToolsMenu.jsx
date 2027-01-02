@@ -2,14 +2,25 @@
  * Lazy-loaded Pit Tools dropdown menu for /commander/tables.
  * Keeps secondary menu items out of /commander/tables First-Load JS bundle.
  */
+import { useEffect } from 'react';
 import { SatinButton } from '../shared/Satin';
 
 export default function TablesPitToolsMenu({
   onClose,
+  containerRef,
   opsToolsRef,
   onOpenAiBalance,
   onOpenBreakSolver,
 }) {
+  useEffect(() => {
+    const onOutsideClick = (e) => {
+      if (containerRef?.current && !containerRef.current.contains(e.target)) {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', onOutsideClick);
+    return () => document.removeEventListener('mousedown', onOutsideClick);
+  }, [containerRef, onClose]);
   return (
     <div
       role="menu"

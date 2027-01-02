@@ -68,18 +68,42 @@ function formatWaitTime(entry, referenceNowMs) {
 export default function SeatActionDrawer({
   open,
   onClose,
-  table,
-  game,
+  table: tableProp,
+  tableId,
+  tables,
+  sessions,
+  getGameForTable,
+  game: gameProp,
   seatNumber,
-  session,
-  heldInfo,
-  occupiedSeatNumbers = [],
+  session: sessionProp,
+  heldInfo: heldInfoProp,
+  occupiedSeatNumbers: occupiedSeatNumbersProp,
   waitlist: externalWaitlist,
   venueId,
   onActionComplete,
   onError,
   requestConfirm,
 }) {
+  const table = tableProp || (tableId && Array.isArray(tables) ? tables.find((t) => t.id === tableId) || null : null);
+  const game = gameProp !== undefined ? gameProp : (table && typeof getGameForTable === 'function' ? getGameForTable(table) : null);
+  const tableSessions = table && sessions && typeof sessions === 'object' ? (sessions[table.table_number] || []) : [];
+  const heldMap = (table?.features && typeof table.features.held_seats === 'object' && table.features.held_seats) || {};
+  const session = sessionProp !== undefined
+    ? sessionProp
+    : (table && seatNumber != null
+      ? (tableSessions.find((s) => Number(s.seat_number) === Number(seatNumber))
+        || (table.seats || []).find((s) => Number(s.seat_number) === Number(seatNumber) && s.status === 'occupied')
+        || null)
+      : null);
+  const heldInfo = heldInfoProp !== undefined ? heldInfoProp : (seatNumber != null ? heldMap[String(seatNumber)] || null : null);
+  const occupiedSeatNumbers = occupiedSeatNumbersProp !== undefined
+    ? occupiedSeatNumbersProp
+    : (table
+      ? [...new Set([
+        ...tableSessions.map((s) => Number(s.seat_number)),
+        ...(table.seats || []).filter((s) => s.status === 'occupied').map((s) => Number(s.seat_number)),
+      ].filter(Boolean))]
+      : []);
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [seatingId, setSeatingId] = useState(null);

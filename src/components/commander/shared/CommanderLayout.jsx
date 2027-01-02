@@ -27,6 +27,7 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
   }, []);
 
   const floorModeActive = floorTheme.highContrast && floorTheme.largeText;
+  const floorLabel = floorModeActive ? 'Floor Mode: On' : 'Floor Mode';
 
   const renderAccountMenu = ({ closeMenu }) => (
     <>
@@ -41,17 +42,17 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
             type="button"
             data-testid="floor-mode-toggle"
             aria-pressed={floorModeActive}
-            aria-label={floorModeActive ? 'Disable Dim-Room High-Contrast Floor Mode' : 'Enable Dim-Room High-Contrast Floor Mode'}
-            title={floorModeActive ? 'Floor Mode: High-Contrast + Large Type On' : '1-Tap Dim-Room Floor Mode (High-Contrast + Large Type)'}
+            aria-label={floorLabel}
+            title={floorLabel}
             onClick={() => setFloorTheme(toggleFloorMode(floorTheme))}
             className={`cmd-menu-floor w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-lg border text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-white ${
               floorModeActive
-                ? 'bg-[#1B6EF3] border-[#FFFFFF] text-[#FFFFFF]'
+                ? 'bg-[#1B6EF3] border-white text-white'
                 : 'bg-[#0A1829]/95 border-[#6A94BD] text-[#F2F7FF] hover:bg-[#0F2236]'
             }`}
           >
             <span aria-hidden="true" className="inline-block w-2.5 h-2.5 rounded-full border border-current bg-current opacity-90" />
-            <span>{floorModeActive ? 'Floor Mode: On' : 'Floor Mode'}</span>
+            <span>{floorLabel}</span>
           </button>
         </div>
       )}

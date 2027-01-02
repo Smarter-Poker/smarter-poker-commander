@@ -23,7 +23,7 @@
 
 import { JAQK_INK } from './jaqkReceiptInk';
 import { solidReceiptLogo } from './receiptInk';
-import { isClubJaqkDemoBrowserSession } from './clubJaqkDemoSession';
+import { isClubJaqkDemoBrowserSession, dispatchJaqkVirtualPrintPreview } from './clubJaqkDemoSession';
 import { capitalizeReceiptLine, capitalizeReceiptText, isLiteralReceiptValue } from './receiptText';
 import { receiptArtwork, configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { PREPARED_PRINT_COPY } from './printDeliveryReview';
@@ -2779,6 +2779,19 @@ export async function autoPrintReceipt({
   // Practice: the sale goes on as if it printed, and the practice bar says it did not.
   if (typeof window !== 'undefined' && window.__cashierPractice) return { ...window.__cashierPractice.printOff(), error: '', printed: true, method: 'practice' };
   if (typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    let previewHtml = html || buildThermalPayloadFallbackHtml(thermalReceipts, { title, isReprint });
+    if (previewHtml) {
+      if (isReprint) {
+        previewHtml = ensureReprintBannerInHtml(previewHtml, '*** REPRINT ***');
+      }
+      previewHtml = await hydrateHtmlReceiptQrSlots(previewHtml);
+      dispatchJaqkVirtualPrintPreview({
+        kind: receiptKind === 'member_card' ? 'member_card' : 'receipt',
+        title: title || '80mm Thermal Slip',
+        html: previewHtml,
+        format: '80mm',
+      });
+    }
     return { error: '', printed: true, method: 'virtual-preview' };
   }
   const rawList = Array.isArray(thermalReceipts)
