@@ -26,6 +26,11 @@ import {
   Cloud,
 } from 'lucide-react';
 import { useCardWedgeScanner } from '../../lib/commander/useCardWedgeScanner';
+import {
+  JAQK_SIMULATED_PRIMARY_CARD,
+  canShowClubJaqkScanSimulator,
+  dispatchSimulatedHardwareCardScan,
+} from '../../lib/commander/clubJaqkDemoScanSimulator';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, readJson } from '../../lib/commander/apiShape';
 import { broadcastChange } from '../../lib/commander/useCommanderSync';
@@ -702,6 +707,28 @@ export default function FreerollPodiumScanner({
       )}
 
       {/* Scan / Manual Lookup Input */}
+      {canShowClubJaqkScanSimulator() && !frozen && (
+        <div className="flex justify-end">
+          <SatinButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="jaqk-freeroll-simulate-scan-btn"
+            onClick={() => {
+              dispatchSimulatedHardwareCardScan();
+              handleCardScan({
+                valid: true,
+                kind: 'member_code',
+                value: JAQK_SIMULATED_PRIMARY_CARD.code,
+                raw: JAQK_SIMULATED_PRIMARY_CARD.code,
+              });
+            }}
+            className="px-2.5 py-1 text-xs font-semibold"
+          >
+            Sample Card Scan
+          </SatinButton>
+        </div>
+      )}
       <div className="relative">
         <Search className="w-4 h-4 text-[#8FA6BE] absolute left-3 top-1/2 -translate-y-1/2" />
         <input

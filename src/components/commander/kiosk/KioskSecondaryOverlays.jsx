@@ -4,6 +4,10 @@
  */
 import { Delete, X } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import {
+  canShowClubJaqkScanSimulator,
+  buildSimulatedAamvaBarcodeString,
+} from '../../../lib/commander/clubJaqkDemoScanSimulator';
 
 function liveFormatPhone(value) {
   const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
@@ -67,6 +71,22 @@ export function KioskIdQuickFillDrawer({
         </button>
       </div>
       <p className="text-xs text-[#BDD0E2]">{hintText}</p>
+      {canShowClubJaqkScanSimulator() && (
+        <SatinButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          data-testid="jaqk-kiosk-simulate-id-btn"
+          onClick={() => {
+            const simRaw = buildSimulatedAamvaBarcodeString();
+            setIdRawInput?.(simRaw);
+            onApply?.(simRaw);
+          }}
+          className="w-full py-2 rounded-lg text-xs font-bold justify-center"
+        >
+          Simulate Sample TX Driver License
+        </SatinButton>
+      )}
       <img
         className="kiosk-barcode-example"
         src="/images/commander/kiosk/barcode-exception.webp"

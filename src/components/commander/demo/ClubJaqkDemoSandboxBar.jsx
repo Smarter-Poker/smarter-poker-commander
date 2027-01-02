@@ -580,6 +580,18 @@ const DEMO_SURFACES = Object.freeze([
 
 export function evaluateDemoBarVisibility(pathname) {
   if (typeof window === 'undefined') return false;
+  try {
+    if (window.self !== window.top) return false;
+  } catch {
+    return false;
+  }
+  try {
+    if (new URLSearchParams(window.location.search || '').has('_split_preview')) {
+      return false;
+    }
+  } catch {
+    /* ignore malformed search */
+  }
   if (!pathname || !pathname.startsWith('/commander')) return false;
   if (
     pathname === '/commander/login'
@@ -632,6 +644,7 @@ export function readSavedCollapsedState(pathname) {
       pathname.startsWith('/commander/displays/')
       || pathname === '/commander/tv'
       || pathname.startsWith('/commander/tv/')
+      || pathname.startsWith('/commander/tablet/')
       || pathname.endsWith('/clock-display')
       || pathname.startsWith('/commander/td/')
     ),
@@ -1712,9 +1725,9 @@ export default function ClubJaqkDemoSandboxBar() {
                 PIN: 1234
               </span>
               <span
-                data-testid="jaqk-daily-reset-indicator"
+                data-testid="jaqk-daily-reset-pill"
                 title="Sample Sandbox Resets To Factory Defaults Every Day At 12:00 AM Central Time"
-                className="hidden 2xl:inline-flex items-center rounded-md border border-[#2A4560] bg-[#0A1829] px-2 py-1 text-[11px] font-bold text-[#BDD0E2] whitespace-nowrap"
+                className="hidden md:inline-flex items-center rounded-md border border-[#2A4560] bg-[#0A1829] px-2 py-1 text-[11px] font-bold text-[#BDD0E2] whitespace-nowrap"
               >
                 Resets Daily 12 AM CT
               </span>

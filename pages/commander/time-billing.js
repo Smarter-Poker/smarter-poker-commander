@@ -56,6 +56,10 @@ import useVisibilityPolling from '../../src/hooks/useVisibilityPolling';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import {
+  canShowClubJaqkScanSimulator,
+  dispatchSimulatedHardwareCardScan,
+} from '../../src/lib/commander/clubJaqkDemoScanSimulator';
 import dynamic from 'next/dynamic';
 const TimeScanActionBar = dynamic(() => import('../../src/components/commander/time/TimeScanActionBar'), { ssr: false });
 
@@ -977,7 +981,23 @@ export default function TimeBilling() {
         <div className="px-4 py-3 space-y-3 max-w-6xl mx-auto">
           {/* Start a new session with Live Table/Seat Picker + Searchable Member Picker */}
           <CobaltSection title="Start Session" icon={Play} data-cobalt-session-start=""
-            actions={<span className="text-sm text-[#F2F7FF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>}>
+            actions={(
+              <div className="flex items-center gap-2">
+                {canShowClubJaqkScanSimulator() && (
+                  <SatinButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="jaqk-time-billing-simulate-scan-btn"
+                    onClick={() => dispatchSimulatedHardwareCardScan()}
+                    className="px-2.5 py-1 text-xs font-semibold"
+                  >
+                    Sample Card Scan
+                  </SatinButton>
+                )}
+                <span className="text-sm text-[#F2F7FF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>
+              </div>
+            )}>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
               {/* Searchable Member / Walk-In Input */}

@@ -41,7 +41,14 @@ import {
 } from './clubJaqkDemoProspect';
 import {
   CLUB_JAQK_VENUE_ID,
+  JAQK_CANONICAL_GAME_TYPES,
+  JAQK_CANONICAL_DESK_GAME_TYPES,
   assertClubJaqkVenueOnly,
+  assertClubJaqkOnlyVenueId,
+  cleanupClubJaqkMemberDependencies,
+  syncClubJaqkCanonicalGameTypes,
+  registerClubJaqkWarmCacheInvalidator,
+  invalidateClubJaqkWarmLaunchCache,
   getClubJaqkCentralDateKey,
   formatClubJaqkResetEpochToken,
   computeCanonicalMemberTimeBalanceMinutes,
@@ -65,6 +72,7 @@ import {
   buildClubJaqkTop6PayoutStructure,
   isClubJaqkProtectedDemoMutation,
   syncClubJaqkEnterpriseModules,
+  ensureClubJaqkEnterpriseModules,
 } from './clubJaqkDemoEnterpriseModules';
 
 export {
@@ -77,6 +85,7 @@ export {
   buildClubJaqkTop6PayoutStructure,
   isClubJaqkProtectedDemoMutation,
   syncClubJaqkEnterpriseModules,
+  ensureClubJaqkEnterpriseModules,
 };
 
 export {
@@ -102,7 +111,14 @@ export {
   buildSelfServeTrialRegisterHref,
   resolveRegisterProspectPrefill,
   CLUB_JAQK_VENUE_ID,
+  JAQK_CANONICAL_GAME_TYPES,
+  JAQK_CANONICAL_DESK_GAME_TYPES,
   assertClubJaqkVenueOnly,
+  assertClubJaqkOnlyVenueId,
+  cleanupClubJaqkMemberDependencies,
+  syncClubJaqkCanonicalGameTypes,
+  registerClubJaqkWarmCacheInvalidator,
+  invalidateClubJaqkWarmLaunchCache,
   getClubJaqkCentralDateKey,
   formatClubJaqkResetEpochToken,
   computeCanonicalMemberTimeBalanceMinutes,
@@ -555,7 +571,7 @@ export const JAQK_MANAGER_PERMISSIONS = Object.freeze({
 
 export const JAQK_CASH_GAME_SPECS = Object.freeze([
   { preferredTable: 1, game_type: 'nlh', stakes: '1/2', min_buyin: 100, max_buyin: 300, max_players: 9, current_players: 8 },
-  { preferredTable: 2, game_type: 'nlh', stakes: '1/3', min_buyin: 100, max_buyin: 500, max_players: 9, current_players: 8 },
+  { preferredTable: 2, game_type: 'nlh', stakes: '1/2', min_buyin: 100, max_buyin: 500, max_players: 9, current_players: 8 },
   { preferredTable: 3, game_type: 'nlh', stakes: '2/5', min_buyin: 300, max_buyin: 1500, max_players: 9, current_players: 9 },
   { preferredTable: 4, game_type: 'plo', stakes: '1/2/5', min_buyin: 200, max_buyin: 1000, max_players: 9, current_players: 8 },
   { preferredTable: 8, game_type: 'plo', stakes: '2/5/10', min_buyin: 500, max_buyin: 2500, max_players: 8, current_players: 7 },
@@ -619,8 +635,8 @@ const WAITLIST_SEED_PLAYERS = Object.freeze([
   { name: 'Gabriel Morales', game_type: 'nlh', stakes: '2/5', phone: '+15559001011', signup_method: 'app', status: 'waiting', wait: 12 },
   { name: 'Avery Lindqvist', game_type: 'nlh', stakes: '2/5', phone: '+15559001012', signup_method: 'kiosk', status: 'waiting', wait: 20 },
   { name: 'Damon Pritchard', game_type: 'nlh', stakes: '2/5', phone: '+15559001013', signup_method: 'walk_in', status: 'waiting', wait: 28 },
-  { name: 'celeste_n', displayName: 'Celeste Navarro', game_type: 'plo', stakes: '2/2', phone: '+15559001014', signup_method: 'app', status: 'waiting', wait: 14 },
-  { name: 'Roman Gallagher', game_type: 'plo', stakes: '2/2', phone: '+15559001015', signup_method: 'kiosk', status: 'waiting', wait: 24 },
+  { name: 'celeste_n', displayName: 'Celeste Navarro', game_type: 'plo', stakes: '1/2/5', phone: '+15559001014', signup_method: 'app', status: 'waiting', wait: 14 },
+  { name: 'Roman Gallagher', game_type: 'plo', stakes: '2/5/10', phone: '+15559001015', signup_method: 'kiosk', status: 'waiting', wait: 24 },
   { name: 'Kieran Patel', game_type: 'plo', stakes: '1/2/5', phone: '+15559001016', signup_method: 'staff', status: 'waiting', wait: 35 },
 ]);
 
@@ -691,7 +707,7 @@ export function sanitizeClubJaqkVenueForDemo(venueRow) {
       : ['NLH', 'PLO'],
     stakes_cash: Array.isArray(base.stakes_cash) && base.stakes_cash.length > 0
       ? base.stakes_cash
-      : ['1/2', '1/3', '2/5', '1/2/5', '2/5/10', '5/10'],
+      : ['1/2', '2/5', '1/2/5', '2/5/10', '5/10'],
     commander_enabled: true,
     commander_tier: 'club',
     is_active: true,
@@ -1172,6 +1188,12 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
     const badMembers = members.filter((m) =>
       isSyntheticCommanderPersonName(m.first_name, m.last_name, m.email),
     );
+    const badMemberIds = badMembers.map((m) => m.id).filter(Boolean);
+    if (badMemberIds.length > 0 && Number(venueId) === JAQK_VENUE_ID) {
+      await cleanupClubJaqkMemberDependencies(supabaseAdmin, badMemberIds, {
+        venueId: JAQK_VENUE_ID,
+      });
+    }
     for (const bad of badMembers) {
       const { error: delErr } = await supabaseAdmin
         .from('commander_members')
@@ -1567,8 +1589,19 @@ async function ensureClubJaqkOpenBusinessDay(
         ? 'Club JAQK 24/7 Live Poker Room - Cash Games & Daily GTD Tournaments Running Now'
         : rawTicker;
 
+    await syncClubJaqkCanonicalGameTypes(supabaseAdmin, {
+      venueId: JAQK_VENUE_ID,
+      nowIso,
+    });
+
+    const hasCanonicalDeskGameTypes =
+      Array.isArray(baseDesk.gameTypes)
+      && baseDesk.gameTypes.length === JAQK_CANONICAL_DESK_GAME_TYPES.length
+      && baseDesk.gameTypes.every((val, idx) => val === JAQK_CANONICAL_DESK_GAME_TYPES[idx]);
+
     const nextDesk = {
       ...baseDesk,
+      gameTypes: [...JAQK_CANONICAL_DESK_GAME_TYPES],
       last_daily_factory_reset_ct_date:
         typeof baseDesk.last_daily_factory_reset_ct_date === 'string'
         && /^\d{4}-\d{2}-\d{2}$/.test(baseDesk.last_daily_factory_reset_ct_date.trim())
@@ -1632,6 +1665,7 @@ async function ensureClubJaqkOpenBusinessDay(
       && existingSettings.room_open === true
       && existingSettings.show_player_names_on_display === true
       && hasDailyResetAnchor
+      && hasCanonicalDeskGameTypes
       && !needsOpenRefresh
       && !hasRevokedDevices
       && hasVaultState
@@ -2122,7 +2156,7 @@ async function syncCashSeatsAndLiveSessions(
 
 async function finalizeTournamentEntriesForCompletedEvent(
   supabaseAdmin,
-  { tournament, memberPool, cashierStaffId, nowIso },
+  { tournament, memberPool, cashierStaffId, nowIso, forceReset = false },
 ) {
   if (!tournament?.id) return;
   try {
@@ -2144,7 +2178,7 @@ async function finalizeTournamentEntriesForCompletedEvent(
 
     // Already finalized with a winner and zero live seat locks
     const hasLiveLocks = existing.some((e) => ['registered', 'seated', 'active', 'bagged'].includes(String(e.status || '')));
-    if (existing.length >= 10 && !hasLiveLocks) {
+    if (!forceReset && existing.length >= 10 && !hasLiveLocks) {
       return;
     }
 
@@ -3161,7 +3195,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
     }
     activeWaitlist = kept;
 
-    if (activeWaitlist.length < 12) {
+    if (activeWaitlist.length < 14) {
       const posByKey = new Map();
       const existingNames = new Set(activeWaitlist.map((r) => String(r.player_name || '').toLowerCase()));
       for (const row of activeWaitlist) {
@@ -3857,6 +3891,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
       memberPool: regTourneyPool,
       cashierStaffId: cashierStaff?.id || null,
       nowIso,
+      forceReset: effectiveForceReset,
     });
   }
 

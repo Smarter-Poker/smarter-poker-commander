@@ -114,6 +114,8 @@ export default function VenueOnboardingPage() {
     notes: '',
     promoCode: '',
     preferredTheme: 'dark',
+    carrySetup: false,
+    stakes: '',
   });
 
   // Hydrate preferredTheme from active appearance mode (including Auto) and stay synced with menu toggles.
@@ -218,7 +220,15 @@ export default function VenueOnboardingPage() {
       : '';
     const formattedPhone = prefill.phone ? new AsYouType('US').input(prefill.phone) : '';
 
-    if (prefill.hasClubPrefill || prefill.hasContactPrefill || resolvedEmail || matchedBp || qPlan) {
+    if (
+      prefill.hasClubPrefill
+      || prefill.hasContactPrefill
+      || prefill.carrySetup
+      || Boolean(prefill.stakes)
+      || resolvedEmail
+      || matchedBp
+      || qPlan
+    ) {
       setFormData((prev) => ({
         ...prev,
         venueName: prev.venueName || prefill.name || '',
@@ -233,10 +243,12 @@ export default function VenueOnboardingPage() {
           : qPlan
             ? summary || `Interested In Plan: ${qPlan}`
             : summary,
+        carrySetup: prev.carrySetup || Boolean(prefill.carrySetup || prefill.stakes),
+        stakes: prev.stakes || prefill.stakes || '',
       }));
     }
 
-    if (qPlan || resolvedEmail || prefill.hasClubPrefill || prefill.hasContactPrefill || prefill.venueId) {
+    if (qPlan || resolvedEmail || prefill.hasClubPrefill || prefill.hasContactPrefill || prefill.venueId || prefill.carrySetup) {
       setStep('form');
     }
   }, [router.isReady, router.query]);
@@ -357,6 +369,8 @@ export default function VenueOnboardingPage() {
       vertical: prospectVertical || undefined,
       email: formData.email || undefined,
       outreachToken: outreachToken || undefined,
+      carrySetup: formData.carrySetup || Boolean(formData.stakes) || undefined,
+      stakes: formData.stakes || undefined,
     });
     return selectedBlueprintId
       ? `${baseHref}&blueprint=${encodeURIComponent(selectedBlueprintId)}`

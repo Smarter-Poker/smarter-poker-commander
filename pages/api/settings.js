@@ -1757,6 +1757,9 @@ export default async function handler(req, res) {
             floor_layout_templates: _omitFloorLayoutTemplates,
             floor_map_annotations: _omitFloorMapAnnotations,
             floor_call_fills: _omitFloorCallFills,
+            last_daily_factory_reset_ct_date: _omitJaqkResetDate,
+            last_daily_factory_reset_at: _omitJaqkResetAt,
+            jaqk_reset_epoch: _omitJaqkResetEpoch,
             tablet_ops: incomingTabletOps,
             id_security: incomingIdSecurity,
             ...incomingDeskColors

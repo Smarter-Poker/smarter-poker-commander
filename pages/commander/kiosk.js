@@ -2521,7 +2521,12 @@ export default function MembershipKiosk() {
                     cancelLabel={t(lang, 'cancel', 'Cancel')}
                     idRawInput={idRawInput}
                     setIdRawInput={setIdRawInput}
-                    onApply={() => handleApplyAamva(idRawInput, 'checkin')}
+                    onApply={(rawOverride) =>
+                      handleApplyAamva(
+                        typeof rawOverride === 'string' ? rawOverride : idRawInput,
+                        'checkin',
+                      )
+                    }
                     onClose={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
                   />
                 )}
@@ -2795,7 +2800,12 @@ export default function MembershipKiosk() {
                     cancelLabel={t(lang, 'cancel', 'Cancel')}
                     idRawInput={idRawInput}
                     setIdRawInput={setIdRawInput}
-                    onApply={() => handleApplyAamva(idRawInput, 'join')}
+                    onApply={(rawOverride) =>
+                      handleApplyAamva(
+                        typeof rawOverride === 'string' ? rawOverride : idRawInput,
+                        'join',
+                      )
+                    }
                     onClose={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
                   />
                 )}

@@ -923,10 +923,11 @@ describe('Phase 22 Lane A - Item #7 POST /api/demo/jaqk-onboarding-lead', () => 
     expect(okEmailRes.body.ok).toBe(true);
     expect(okEmailRes.body.lead_id).toBeTruthy();
     expect(okEmailRes.body.register_href).toContain('/commander/register?');
+    expect(okEmailRes.body.register_href).toContain('tier=club');
     expect(okEmailRes.body.register_href).toContain('org=Lone+Star+Social+Club');
-    expect(okEmailRes.body.register_href).toContain('city=Austin');
-    expect(okEmailRes.body.register_href).toContain('state=TX');
-    expect(okEmailRes.body.register_href).toContain('tables=12');
+    expect(okEmailRes.body.register_href).not.toContain('city=');
+    expect(okEmailRes.body.register_href).not.toContain('state=');
+    expect(okEmailRes.body.register_href).not.toContain('tables=');
 
     const storedLeads = harness.db.tables.commander_onboarding_leads || [];
     expect(storedLeads).toHaveLength(1);
@@ -934,9 +935,9 @@ describe('Phase 22 Lane A - Item #7 POST /api/demo/jaqk-onboarding-lead', () => 
       venue_name: 'Lone Star Social Club',
       contact_name: 'Club Manager',
       email: 'gm@lonestarpoker.com',
-      city: 'Austin',
-      state: 'TX',
-      table_count: '12',
+      city: '',
+      state: '',
+      table_count: null,
       status: 'demo_completed',
       source: 'jaqk_live_demo',
       utm_source: 'club_jaqk_24x7',
@@ -951,9 +952,9 @@ describe('Phase 22 Lane A - Item #7 POST /api/demo/jaqk-onboarding-lead', () => 
       venueName: 'Lone Star Social Club',
       contactName: 'Club Manager',
       email: 'gm@lonestarpoker.com',
-      city: 'Austin',
-      state: 'TX',
-      tableCount: '12',
+      city: null,
+      state: null,
+      tableCount: null,
       rolePersona: 'gm',
       outreachToken: 'ao_19960000abcdef1234567890',
     });

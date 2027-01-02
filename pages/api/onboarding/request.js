@@ -17,6 +17,7 @@ import { escapeHtml as sharedEscapeHtml } from '../../../src/lib/commander/repor
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
+  DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
   JAQK_OUTREACH_TOKEN_RE,
   readOutreachCookieToken,
   recordJaqkOutreachDemoEngagement,
@@ -40,9 +41,17 @@ function getSupabase() {
 const ONBOARDING_TEXT_LIMITS = Object.freeze({
   venueName: 120, contactName: 120, email: 254, phone: 40, city: 80, state: 40,
   currentSystem: 120, notes: 2000, promoCode: 40, tableCount: 20, preferredTheme: 16,
-  outreachToken: 80,
+  outreachToken: 80, stakes: 200,
 });
 export function onboardingFieldError(b) {
+  for (const key of ['carrySetup', 'carry_setup']) {
+    const cv = b[key];
+    if (cv === undefined || cv === null || cv === '') continue;
+    if (typeof cv !== 'boolean' && typeof cv !== 'string' && typeof cv !== 'number') {
+      return 'Each Field Must Be Text';
+    }
+    if (String(cv).trim().length > 16) return 'A Field Is Too Long';
+  }
   for (const [key, max] of Object.entries(ONBOARDING_TEXT_LIMITS)) {
     const v = b[key];
     if (v === undefined || v === null || v === '') continue;
@@ -119,6 +128,9 @@ export default async function handler(req, res) {
       notes,
       promoCode,
       preferredTheme,
+      carrySetup: rawCarrySetup,
+      carry_setup: rawCarrySetupSnake,
+      stakes: rawStakes,
       outreachToken: rawBodyOutreachToken,
     } = req.body || {};
 
@@ -167,9 +179,27 @@ export default async function handler(req, res) {
       : String(preferredTheme || '').trim().toLowerCase() === 'dark'
         ? 'dark'
         : null;
+    const cleanStakes =
+      typeof rawStakes === 'string' && rawStakes.trim()
+        ? rawStakes.replace(/[\u0000-\u001F\u007F\[\]]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+        : '';
+    const carrySetupEnabled =
+      rawCarrySetup === true
+      || rawCarrySetup === '1'
+      || rawCarrySetup === 1
+      || String(rawCarrySetup || '').trim().toLowerCase() === 'true'
+      || rawCarrySetupSnake === true
+      || rawCarrySetupSnake === '1'
+      || rawCarrySetupSnake === 1
+      || String(rawCarrySetupSnake || '').trim().toLowerCase() === 'true'
+      || Boolean(cleanStakes);
+    const handoffTagLine = carrySetupEnabled
+      ? `[CARRY_SETUP:1] [STAKES:${cleanStakes || DEFAULT_JAQK_TESTED_STAKES_SUMMARY}]`
+      : '';
     const mergedNotes = [
       notes ? String(notes).trim() : '',
       normalizedPreferredTheme ? `Preferred Theme: ${normalizedPreferredTheme === 'light' ? 'Light Mode' : 'Dark Mode'}` : '',
+      handoffTagLine,
     ].filter(Boolean).join('\n') || null;
 
     try {

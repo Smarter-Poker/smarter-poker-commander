@@ -30,6 +30,7 @@ import {
   resolveJaqkDemoSurfaceKey,
   recordJaqkOutreachDemoEngagement,
   requestJaqkCustomRoomMirror,
+  invalidateClubJaqkWarmLaunchCache,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
@@ -644,6 +645,9 @@ export default async function handler(req, res) {
       forceReset,
       fullFactoryReset,
     });
+    if (forceReset || fullFactoryReset || floor?.dailyFactoryResetPerformed) {
+      invalidateClubJaqkWarmLaunchCache();
+    }
 
     return res.status(200).json({
       ok: true,

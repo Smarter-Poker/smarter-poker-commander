@@ -16,6 +16,11 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import {
+  JAQK_SIMULATED_SAMPLE_CARDS,
+  canShowClubJaqkScanSimulator,
+  dispatchSimulatedHardwareCardScan,
+} from '../../../lib/commander/clubJaqkDemoScanSimulator';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import { SatinButton } from '../shared/Satin';
 
@@ -28,6 +33,7 @@ export default function BbjTableShareScanner({
   rosterRef.current = roster; // [{ id, name, role: 'loser'|'winner'|'table_share', seatNumber, verifiedAtTable }]
   const [seatedPlayers, setSeatedPlayers] = useState([]);
   const [statusNote, setStatusNote] = useState('');
+  const sampleCardCursorRef = useRef(0);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -164,17 +170,39 @@ export default function BbjTableShareScanner({
           <QrCode className="w-4 h-4 text-[#F2F7FF]" />
           <span>BBJ Table-Share QR Roster ({roster.length}/9)</span>
         </p>
-        {roster.length > 0 && (
-          <SatinButton
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => { rosterRef.current = []; setRoster([]); setStatusNote(''); syncParent([]); }}
-            className="text-[11px]"
-          >
-            Clear Roster
-          </SatinButton>
-        )}
+        <div className="flex items-center gap-1.5">
+          {canShowClubJaqkScanSimulator() && (
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="jaqk-bbj-simulate-scan-btn"
+              onClick={() => {
+                const cards = JAQK_SIMULATED_SAMPLE_CARDS;
+                const card = cards[sampleCardCursorRef.current % cards.length];
+                sampleCardCursorRef.current += 1;
+                dispatchSimulatedHardwareCardScan(
+                  typeof window !== 'undefined' ? window : null,
+                  card?.code,
+                );
+              }}
+              className="text-[11px]"
+            >
+              Sample Card Scan
+            </SatinButton>
+          )}
+          {roster.length > 0 && (
+            <SatinButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => { rosterRef.current = []; setRoster([]); setStatusNote(''); syncParent([]); }}
+              className="text-[11px]"
+            >
+              Clear Roster
+            </SatinButton>
+          )}
+        </div>
       </div>
       <p className="text-[11px] text-[#9FB3C8]">
         Scan Cards Sequentially: 1st = Losing Hand, 2nd = Winning Hand, 3rd-9th = Table Share Players.
