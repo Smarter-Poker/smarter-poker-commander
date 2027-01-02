@@ -893,6 +893,14 @@ describe('Phase 22 Lane A - Item #8 First-Load JS Bundle Decompression Contracts
     const deskSrc = readFileSync(join(ROOT, 'pages/commander/waitlist/desk.js'), 'utf8');
     expect(deskSrc).toContain('const { saveDeskCustomizationAction } = await gameTools()');
     expect(deskSrc).toContain('const { openWaitlistGameAction } = await gameTools()');
+
+    const appSrc = readFileSync(join(ROOT, 'pages/_app.js'), 'utf8');
+    expect(appSrc).toContain("window.location.search.includes('demo=jaqk')");
+    expect(appSrc).toContain('window.sessionStorage.jaqk_dl');
+    expect(appSrc).toMatch(/&& !isPublicScreenRoute\(router\.pathname\)/);
+    expect(appSrc).toContain('shouldMountPowerHost(router.pathname)');
+    expect(appSrc).toMatch(/shouldMountVenuePush\(router\.pathname\) && <VenuePushBridge \/>/);
+    expect(appSrc).toContain('useEffect(() => installAuthFlowMonitor(), []);');
   });
 });
 

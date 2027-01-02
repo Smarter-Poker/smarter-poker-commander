@@ -227,24 +227,26 @@ export function shouldShowPublicHeader(pathname) {
 
 export default function CommanderApp({ Component, pageProps }) {
   const router = useRouter();
-  const { pathname, asPath, query } = router;
   if (typeof window !== 'undefined' && window.location.search.includes('demo=jaqk')) {
     try { window.sessionStorage.jaqk_dl = window.location.pathname + window.location.search; } catch {}
   }
-  const isPublicScreen = isPublicScreenRoute(pathname);
-  const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(pathname) && !isPublicScreen;
-  const showPublicHeader = shouldShowPublicHeader(pathname);
-  const outputOnly = isOutputOnlyScreen(pathname, query);
+  const isPublicScreen = isPublicScreenRoute(router.pathname);
+  const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
+    && !isPublicScreenRoute(router.pathname);
+  const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
+  const outputOnly = isOutputOnlyScreen(router.pathname, router.query);
   const usePublicStage = isPublicScreen && !outputOnly;
-  const isDisplayRoute = isDisplayOrTvRoute(pathname);
-  const useTvViewportStage = isTvViewportRoute(pathname, query);
-  const staffWorkspace = pathname === '/commander/waitlist/desk' || (
-    pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
+  const isDisplayRoute = isDisplayOrTvRoute(router.pathname);
+  const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
+  const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
+    router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
   );
 
   const standaloneMaterial = !staffWorkspace && !outputOnly && (
-    needsAppHeader || isPublicScreen || pathname === '/auth/callback'
+    needsAppHeader || isPublicScreen || router.pathname === '/auth/callback'
   );
+
+  useEffect(() => installAuthFlowMonitor(), []);
 
   useEffect(() => {
     document.body.classList.add('smarterdesign', 'cmd-sd', rajdhani.variable);
@@ -254,18 +256,16 @@ export default function CommanderApp({ Component, pageProps }) {
       process.env.NODE_ENV === 'production'
     ) {
       const host = String(window.location?.hostname || '').toLowerCase();
-      if (!(host === 'smarter.poker' || host === 'www.smarter.poker')) {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
-      }
+      if (host === 'smarter.poker' || host === 'www.smarter.poker') return;
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
-    return installAuthFlowMonitor();
   }, []);
 
   return (
     <CommanderErrorBoundary resetKey={router.asPath}>
       <PageHelpHost>
         <PageHeaderSlotContext.Provider value={renderPageHeader}>
-          <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-commander-route={pathname} data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
+          <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-commander-route={router.pathname} data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
             {needsAppHeader && <StandaloneGlobalHeader />}
             {needsAppHeader && <CommanderImageHeader />}
             {showPublicHeader && <GlobalHeader publicScreen />}
@@ -276,15 +276,15 @@ export default function CommanderApp({ Component, pageProps }) {
                     <Component {...pageProps} />
                   </div>
                 </div>
-                <TvViewportFitController query={query} pathname={pathname} />
+                <TvViewportFitController query={router.query} pathname={router.pathname} />
               </>
             ) : (
               <Component {...pageProps} />
             )}
-            {shouldMountPowerHost(pathname) && <CommanderPowerHost />}
+            {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
             <FieldFocusBridge />
-            <ThemeSyncBridge pathname={pathname} asPath={asPath} isOutputOnly={outputOnly} isDisplayRoute={isDisplayRoute} />
-            {shouldMountVenuePush(pathname) && <VenuePushBridge />}
+            <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={outputOnly} isDisplayRoute={isDisplayRoute} />
+            {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
             {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
             <ClubJaqkDemoSandboxBar />
           </div>
