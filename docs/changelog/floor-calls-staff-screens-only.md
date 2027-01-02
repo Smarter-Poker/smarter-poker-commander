@@ -18,3 +18,11 @@
   urgent sound on a TV. Staff who open it from a computer (`?preview=1`, now
   used by the Pit Tools links) still see them.
 - The cashier exclusion is unchanged.
+
+## The Club JAQK demo no longer calls the floor by itself
+
+The demo keep-alive job (`clubJaqkDemoSecondaryModules.js`) kept two open floor
+calls in Club JAQK (Table 2 chip fill, Table 5 ruling) and inserted them again
+whenever fewer than two were open, so clearing them brought them back. It also
+closed any open call, real ones included, after 18 minutes. Both are removed.
+It now writes only already-resolved history for the demo reports.
