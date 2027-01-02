@@ -24,7 +24,7 @@ const slides = [
 const finalTable = [{ table_number: 1, players: Array.from({ length: 8 }, (_, i) => ({ seat_number: i + 1, player_name: ['Alex R.', 'Sam T.', 'Riley M.', 'Jordan P.', 'Casey L.', 'Morgan K.', 'Taylor B.', 'Drew N.'][i], current_chips: 420000 - i * 35000 })) }];
 
 type Moment = 'before' | 'level' | 'break' | 'final' | 'money';
-type Fixture = { moment: Moment; display: Record<string, any>; theme: Record<string, string>; saved: any[] };
+type Fixture = { moment: Moment; display: Record<string, any>; theme: Record<string, string>; saved: any[]; start?: string };
 
 async function room(context: BrowserContext, baseURL: string | undefined, display: Record<string, any>) {
   const origin = new URL(baseURL!).origin;
@@ -57,7 +57,7 @@ async function room(context: BrowserContext, baseURL: string | undefined, displa
     const at = state.moment;
     const tournament = { id: eventId, venue_id: 990001, name: 'Phase Four Open', status: at === 'before' ? 'scheduled' : at === 'final' ? 'final_table' : 'running',
       blind_structure: structure, starting_chips: 20000, buyin_amount: 150, buyin_fee: 25, guaranteed_pool: 10000, late_registration_levels: 4, allows_rebuys: true, allows_addon: true,
-      bounty_amount: 50, scheduled_start: new Date(Date.now() + 25 * 60000).toISOString(), actual_start: at === 'before' ? null : new Date(Date.now() - 5400000).toISOString(),
+      bounty_amount: 50, scheduled_start: state.start || new Date(Date.now() + 25 * 60000).toISOString(), actual_start: at === 'before' ? null : new Date(Date.now() - 5400000).toISOString(),
       settings: { clock_preset_id: 'p4' }, payout_structure: Array.from({ length: 18 }, (_, i) => ({ place: i + 1, amount: 4000 - i * 180 })) };
     const level = at === 'break' ? 1 : at === 'final' || at === 'money' ? 6 : 0;
     const left = at === 'final' ? 8 : at === 'money' ? 15 : at === 'before' ? 64 : 40;
@@ -108,7 +108,7 @@ test('a room builds a three-screen preset in the Screens strip, previews each mo
   const strip = editor.getByRole('region', { name: 'Screens' });
   const tabs = strip.getByRole('group', { name: 'Preset Screens' }).getByRole('button');
   await expect(tabs).toHaveCount(1);
-  await expect(tabs.first()).toHaveAccessibleName('Main Clock, Always In Rotation');
+  await expect(tabs.first()).toHaveAccessibleName('Main Clock, Every Clock TV');
 
   await strip.getByLabel('New Screen Kind').selectOption('break');
   await strip.getByRole('button', { name: 'Add Screen' }).click();
@@ -119,9 +119,10 @@ test('a room builds a three-screen preset in the Screens strip, previews each mo
   await expect(tabs.nth(2)).toHaveAttribute('aria-pressed', 'true');
   await expect(editor.locator('[data-clock-board]')).toHaveAttribute('data-clock-screen', 'payouts-1');
   await strip.getByLabel('Screen Name').fill('Prize Ladder');
-  await strip.getByLabel('Screen Seconds').fill('15');
-  await expect(tabs.nth(2)).toHaveAccessibleName('Prize Ladder, Always In Rotation');
-  await expect(tabs.nth(2)).toContainText('15s');
+  // Nothing switches by itself, so a screen has no trigger or seconds to set.
+  await expect(strip.getByLabel('Screen Seconds')).toHaveCount(0);
+  await expect(strip.getByLabel('Screen Trigger')).toHaveCount(0);
+  await expect(tabs.nth(2)).toHaveAccessibleName('Prize Ladder, Only TVs Set To It');
   await strip.getByRole('button', { name: 'Move Screen Earlier' }).click();
   await expect(tabs).toHaveText([/Main Clock/, /Prize Ladder/, /Break/]);
   await strip.getByRole('button', { name: 'Duplicate Screen' }).click();
@@ -132,14 +133,15 @@ test('a room builds a three-screen preset in the Screens strip, previews each mo
   await tabs.first().click();
   await expect(strip.getByRole('button', { name: 'Delete Screen' })).toHaveCount(0);
 
-  // Each sample moment previews the screen the TV would show then.
+  // A sample moment previews the screen being edited.
+  await tabs.nth(2).click();
   const moments = editor.getByRole('group', { name: 'Sample Scene' });
   await moments.getByRole('button', { name: 'Break', exact: true }).click();
   await expect(editor.locator('[data-clock-board]')).toHaveAttribute('data-clock-screen', 'break-1');
   await expect(tabs.nth(2)).toHaveAttribute('aria-pressed', 'true');
   await expect(editor.locator('[data-clock-tile="color_up_notice"]')).toContainText('25 Chips');
   await moments.getByRole('button', { name: 'Level 1', exact: true }).click();
-  await expect(editor.locator('[data-clock-board]')).toHaveAttribute('data-clock-screen', 'main');
+  await expect(editor.locator('[data-clock-board]')).toHaveAttribute('data-clock-screen', 'break-1');
 
   // A screen's elements are edited with the same builder, and only that screen changes.
   await tabs.nth(2).click();
@@ -163,7 +165,7 @@ test('a room builds a three-screen preset in the Screens strip, previews each mo
   const body = state.saved.at(-1);
   const list = body.display_options.screens.list;
   expect(list.map((s: any) => [s.kind, s.name, s.trigger, s.seconds ?? null])).toEqual([
-    ['main', 'Main Clock', 'rotation', 20], ['payouts', 'Prize Ladder', 'rotation', 15], ['break', 'Break', 'on_break', null]]);
+    ['main', 'Main Clock', 'rotation', 20], ['payouts', 'Prize Ladder', 'rotation', 20], ['break', 'Break', 'on_break', null]]);
   expect(list[2].layout.zones.left).toEqual(['color_up_notice', 'players_remaining']);
   // The Main Clock is still the default board, and the saved version keeps the screens.
   expect(body.display_options.layout).toBeUndefined();
@@ -171,76 +173,58 @@ test('a room builds a three-screen preset in the Screens strip, previews each mo
   expect(normalizeClockDisplayOptions(body.display_options).screens).toEqual(body.display_options.screens);
 });
 
-test('every trigger switches a running clock without a reload, by the stated precedence', async ({ page, context, baseURL }) => {
-  const { options, ids } = sixScreens();
-  const state = await room(context, baseURL, options);
+test('the clock never changes page by itself, at any moment of the event', async ({ page, context, baseURL }) => {
+  const { options } = sixScreens();
+  // The preset also carries the old page rotation that Club JAQK's clock had switched on.
+  const state = await room(context, baseURL, { ...options, screen_cycle_enabled: true, screen_cycle_interval: 5, show_schedule_preview: true });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.install({ time: new Date('2026-12-13T20:00:00.000Z') });
+  const timer = page.getByRole('timer', { name: 'Tournament Countdown' });
   state.moment = 'before';
   await page.goto('/commander/tournaments/' + eventId + '/clock-display');
-  await page.evaluate(() => { (window as any).__sameLoad = 'phase-4'; });
-  await expect.poll(() => screenNow(page)).toBe(ids.pre_start);
-  await expect(page.locator('[data-clock-tile="starts_in"]')).toBeVisible();
-
-  state.moment = 'level';
-  await refresh(page);
-  // The Main Clock (30s) and Payouts (10s) take turns on the wall clock.
-  const seen = new Set<string | null>();
-  for (let i = 0; i < 9; i++) { seen.add(await screenNow(page)); await page.clock.runFor(5000); }
-  expect([...seen].sort()).toEqual(['main', ids.payouts].sort());
-
-  state.moment = 'break';
-  await refresh(page);
-  await expect.poll(() => screenNow(page)).toBe(ids.break);
-  await expect(page.locator('[data-clock-tile="color_up_notice"]')).toContainText('25 Chips');
-
-  state.moment = 'money';
-  await refresh(page);
-  await expect.poll(() => screenNow(page)).toBe(ids.custom);
-
-  state.moment = 'final';
-  await refresh(page);
-  await expect.poll(() => screenNow(page)).toBe(ids.final_table);
-  await expect(page.locator('[data-clock-tile="seat_map"]')).toContainText('1. Alex R.420,000');
-
-  state.moment = 'level';
-  await refresh(page);
-  await page.clock.runFor(1000);
-  await expect.poll(async () => ['main', ids.payouts].includes(await screenNow(page) || '')).toBe(true);
-  expect(await page.evaluate(() => (window as any).__sameLoad)).toBe('phase-4');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  for (const moment of ['before', 'level', 'break', 'money', 'final', 'level'] as const) {
+    state.moment = moment;
+    await refresh(page);
+    for (let i = 0; i < 8; i++) {
+      await expect(timer).toBeVisible();
+      expect(await screenNow(page)).toBe('main');
+      await page.clock.runFor(5000);
+    }
+  }
   await expect(page.locator('[data-tv-error-boundary]')).toHaveCount(0);
+  // No control offers another page.
+  await timer.click();
+  await expect(page.getByRole('button', { name: 'Next Level' })).toBeVisible();
+  for (const name of [/^Auto-Rotate/, /^Payouts$/, /^Leaders$/, /^Seating$/, /^Schedule$/, /^ICM$/]) await expect(page.getByRole('button', { name })).toHaveCount(0);
 });
 
-test('staff force a screen from the clock controls and return to automatic', async ({ page, context, baseURL }) => {
-  const { options, ids } = sixScreens();
-  const state = await room(context, baseURL, options);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.clock.install({ time: new Date('2026-12-13T20:00:00.000Z') });
+test('before the start the clock counts down in minutes and seconds, stops at zero and waits for staff to press Start', async ({ page, context, baseURL }) => {
+  const state = await room(context, baseURL, {});
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.clock.install({ time: new Date('2027-01-02T15:12:38.000Z') });
+  state.moment = 'before';
+  state.start = '2027-01-02T18:00:00.000Z';
   await page.goto('/commander/tournaments/' + eventId + '/clock-display');
-  await expect.poll(() => screenNow(page)).toMatch(/^(main|payouts-1)$/);
-  await page.getByRole('timer', { name: 'Tournament Countdown' }).click();
-  const controls = page.getByRole('group', { name: 'Preset Screens' });
-  await expect(controls.getByRole('button')).toHaveText(['Automatic', 'Main Clock', 'Pre-Start Countdown', 'Payouts', 'Break', 'Final Table', 'Money Bubble Burst']);
-  await expect(controls.getByRole('button', { name: 'Automatic' })).toHaveAttribute('aria-pressed', 'true');
-  // One rotation only: the older Auto-Rotate key is not offered for a multi-screen preset.
-  await expect(page.getByRole('button', { name: /^Auto-Rotate/ })).toHaveCount(0);
-  await controls.getByRole('button', { name: 'Break', exact: true }).click();
-  await expect.poll(() => screenNow(page)).toBe(ids.break);
-  await expect(controls.getByRole('button', { name: 'Break', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  // A forced screen stays through the rotation and a change of moment.
-  await page.clock.runFor(45000);
-  state.moment = 'final';
-  await refresh(page);
-  await page.clock.runFor(1000);
-  expect(await screenNow(page)).toBe(ids.break);
-  // The controls hide themselves after a while; a tap on the timer brings them back.
-  if (!(await controls.isVisible())) await page.getByRole('timer', { name: 'Tournament Countdown' }).click();
-  await controls.getByRole('button', { name: 'Automatic' }).click();
-  await expect.poll(() => screenNow(page)).toBe(ids.final_table);
+  const timer = page.getByRole('timer', { name: 'Tournament Countdown' });
+  await expect(timer).toHaveText(/^167:\d\d$/);
+  await expect(page.getByText('STARTS IN', { exact: true })).toBeVisible();
+  await expectBoardFits(page, 'before start');
+  await page.screenshot({ path: 'test-results/clock-before-start.png' });
+  await page.clock.runFor(60_000);
+  await expect(timer).toHaveText(/^166:\d\d$/);
+
+  await page.clock.fastForward(167 * 60_000);
+  await expect(timer).toHaveText('0:00');
+  await page.clock.runFor(120_000);
+  await expect(timer).toHaveText('0:00');
+  await expect(page.getByText('WAITING FOR START', { exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/clock-waiting-for-start.png' });
+  await expect(page.getByRole('button', { name: 'Start Clock' }).first()).toBeVisible();
+
   state.moment = 'level';
   await refresh(page);
-  await expect.poll(async () => ['main', ids.payouts].includes(await screenNow(page) || '')).toBe(true);
+  await expect(timer).toHaveText(/^12:\d\d$/);
+  await expect(page.getByText('WAITING FOR START', { exact: true })).toHaveCount(0);
 });
 
 // Every frame and its words stay on the screen and inside their own frame, with the bevelled face.

@@ -4,8 +4,8 @@ import { clockDefaultChange, clockPresetOptions } from '../../src/lib/commander/
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 import { ClockThemePreview } from '../../src/components/commander/displays/TournamentClockBoard';
 import ClockElementsBuilder, { ClockLookFields } from '../../src/components/commander/displays/ClockElementsBuilder';
-import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, cleanClockTournamentTypes, clockLook, clockReadabilityWarnings, clockSampleFacts, normalizeClockPreset, recordClockLayoutHistory, restoreClockLayoutVersion } from '../../src/lib/commander/clockLayout';
-import { applyClockScreenView, clockScreenForMoment, clockScreenList, clockScreenView, hasClockScreens } from '../../src/lib/commander/clockScreens';
+import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, cleanClockTournamentTypes, clockLook, clockReadabilityWarnings, normalizeClockPreset, recordClockLayoutHistory, restoreClockLayoutVersion } from '../../src/lib/commander/clockLayout';
+import { applyClockScreenView, clockScreenList, clockScreenView, hasClockScreens } from '../../src/lib/commander/clockScreens';
 import { CLOCK_STARTERS, STARTER_THEMES } from '../../src/lib/commander/clockStarterTemplates';
 import { ClockScreensStrip, ClockTypeFields } from '../../src/components/commander/displays/ClockScreensStrip';
 import { clockSlideImages } from '../../src/lib/commander/useClockTileFeeds';
@@ -213,11 +213,6 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const changeScreen = (next, meta) => changeDisplay(editPortrait
         ? applyClockPortraitView(formDisplay, screenId, next)
         : applyClockScreenView(formDisplay, screenId, next), meta);
-    // A sample moment shows the screen that would be on the TV at that moment.
-    const pickMoment = (moment, options) => {
-        setSampleScene(moment);
-        if (editing) setEditScreen(clockScreenForMoment(options, clockSampleFacts(moment)).id);
-    };
     const [saveCheck, setSaveCheck] = useState(false);
     const [formDefault, setFormDefault] = useState(false);
     const [previewTournamentId, setPreviewTournamentId] = useState('');
@@ -345,7 +340,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
         undoStack.current = { past: [], future: [], typedAt: 0 };
         setUndoTick(tick => tick + 1);
         setSaveCheck(false);
-        setEditScreen(clockScreenForMoment(draft.display_options, clockSampleFacts(sampleScene)).id);
+        setEditScreen('main');
     };
 
     const startEditing = preset => {
@@ -517,23 +512,22 @@ export function ClockPresetStudio({ staff, canEdit }) {
         if (previewing && !saved) sampleRef.current?.scrollIntoView?.({ block: 'nearest' });
     }, [previewing, saved]);
 
-    // The gallery previews the screen a moment would show; the editor previews the screen being edited.
+    // The gallery previews the Main Clock; the editor previews the screen being edited.
     const galleryOptions = selected?.display_options || DEFAULT_DISPLAY_OPTIONS;
-    const galleryScreen = selected ? clockScreenForMoment(galleryOptions, clockSampleFacts(sampleScene)).id : 'main';
     const sample = (editing || selected) && (
         <div className={ui.preview} data-tour="cs-preview" ref={sampleRef}>
             <div className={`${ui.board} ${orient.stage} ${editing && editPortrait ? orient.portrait : ''}`} data-clock-orientation={editing && editPortrait ? 'portrait' : 'landscape'}>
                 {previewMoment && <ClockMomentLayer moment={previewMoment} intensity={clockMomentSettings(editing ? formDisplay : galleryOptions).intensity}
                     onDone={() => setPreviewMoment(null)} />}
                 <SampleClock scene={sampleScene} theme={editing ? formTheme : selected.theme}
-                    displayOptions={editing ? screenView : clockScreenView(galleryOptions, galleryScreen)}
-                    screen={editing ? (hasClockScreens(formDisplay) ? screenId : undefined) : (hasClockScreens(galleryOptions) ? galleryScreen : undefined)}
+                    displayOptions={editing ? screenView : clockScreenView(galleryOptions, 'main')}
+                    screen={editing ? (hasClockScreens(formDisplay) ? screenId : undefined) : (hasClockScreens(galleryOptions) ? 'main' : undefined)}
                     venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
                     venueFallbackLogo={previewBrand.custom_logo_url} facts={sampleFacts} language={previewLanguage} />
             </div>
             <div role="group" aria-label="Sample Scene" className={`${ui.segment} ${ui.moments}`}>
                 {CLOCK_SAMPLE_MOMENTS.map(moment => (
-                    <SatinButton key={moment.id} pressed={sampleScene === moment.id} onClick={() => pickMoment(moment.id, formDisplay)}>{moment.label}</SatinButton>
+                    <SatinButton key={moment.id} pressed={sampleScene === moment.id} onClick={() => setSampleScene(moment.id)}>{moment.label}</SatinButton>
                 ))}
             </div>
             {editing && <div role="group" aria-label="Preview Language" className={`${ui.segment} ${ui.layoutMode}`} style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
@@ -817,25 +811,9 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                     </div>
                                 </div>
 
-                                {/* Screen Cycling */}
+                                {/* Display Protection */}
                                 <div className="min-w-0">
-                                    <p style={sectionTitle}>Screen Cycling</p>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer' }}>
-                                        <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => changeDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1054AE' }} />
-                                        <span style={{ fontSize: 13, fontWeight: 500 }}>Auto-Rotate Between Display Screens</span>
-                                    </label>
-                                    {formDisplay.screen_cycle_enabled && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                            <label style={{ fontSize: 12, color: '#9FB3C8' }}>Cycle Every</label>
-                                            <input
-                                                aria-label="Cycle Every" type="number" min="5" max="120" value={formDisplay.screen_cycle_interval}
-                                                onChange={e => changeDisplay({ ...formDisplay, screen_cycle_interval: parseInt(e.target.value, 10) || 15 }, { typing: true })}
-                                                style={{ ...inputStyle, width: 80 }}
-                                            />
-                                            <label style={{ fontSize: 12, color: '#9FB3C8' }}>Seconds</label>
-                                        </div>
-                                    )}
-                                    <p style={{ ...sectionTitle, marginTop: 16 }}>Display Protection</p>
+                                    <p style={sectionTitle}>Display Protection</p>
                                     <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
                                         <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => changeDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1054AE' }} />
                                         <MonitorPlay size={14} color={formDisplay.burn_in_prevention ? '#1054AE' : '#9FB3C8'} />

@@ -2,15 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Copy, Plus, Trash2 } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import {
-  CLOCK_SCREEN_KINDS, CLOCK_SCREEN_MAX, CLOCK_SCREEN_NAME_MAX, CLOCK_SCREEN_SECONDS_MAX, CLOCK_SCREEN_SECONDS_MIN,
-  CLOCK_SCREEN_TRIGGERS, CLOCK_TOURNAMENT_TYPES, cleanClockTournamentTypes,
+  CLOCK_SCREEN_KINDS, CLOCK_SCREEN_MAX, CLOCK_SCREEN_NAME_MAX, CLOCK_TOURNAMENT_TYPES, cleanClockTournamentTypes,
 } from '../../../lib/commander/clockLayout';
 import {
   addClockScreen, clockScreenList, deleteClockScreen, duplicateClockScreen, moveClockScreen, updateClockScreen,
 } from '../../../lib/commander/clockScreens';
 import ui from '../../../../styles/ClockGallery.module.css';
 
-const TRIGGER_LABEL = Object.fromEntries(CLOCK_SCREEN_TRIGGERS.map(trigger => [trigger.id, trigger.label]));
+// Nothing switches by itself: another screen shows only on a TV set to it (Clock Layout in the TV's card).
+const shownOn = screen => (screen.kind === 'main' ? 'Every Clock TV' : 'Only TVs Set To It');
 
 /**
  * The Screens strip (Clock Builder Phase 4): the preset's screens in order. The
@@ -45,20 +45,13 @@ export function ClockScreensStrip({ displayOptions, selected, onSelect, onChange
     <h3 className={ui.zoneHead}>Screens<span>{`${list.length} Of ${CLOCK_SCREEN_MAX}`}</span></h3>
     <div role="group" aria-label="Preset Screens" className={ui.screenStrip}>
       {list.map(screen => <SatinButton key={screen.id} size="sm" pressed={screen.id === current.id} data-screen-id={screen.id}
-        aria-label={`${screen.name}, ${TRIGGER_LABEL[screen.trigger]}`} onClick={() => onSelect(screen.id)}>
+        aria-label={`${screen.name}, ${shownOn(screen)}`} onClick={() => onSelect(screen.id)}>
         <span className={ui.screenName}>{screen.name}</span>
-        <small>{screen.trigger === 'rotation' ? `${TRIGGER_LABEL.rotation} · ${screen.seconds}s` : TRIGGER_LABEL[screen.trigger]}</small>
+        <small>{shownOn(screen)}</small>
       </SatinButton>)}
     </div>
     <div className={ui.tileSettings} role="group" aria-label={`${current.name} Settings`}>
       <ScreenNameField key={`name-${current.id}`} value={current.name} onCommit={name => update({ name }, { typing: true })} />
-      <label className={ui.tileField} data-tour="cs-screen-trigger"><span>Show</span>
-        <select aria-label="Screen Trigger" value={current.trigger} onChange={event => update({ trigger: event.target.value })}>
-          {CLOCK_SCREEN_TRIGGERS.map(trigger => <option key={trigger.id} value={trigger.id}>{trigger.label}</option>)}
-        </select>
-      </label>
-      {current.trigger === 'rotation' && <ScreenSecondsField key={`seconds-${current.id}`} value={current.seconds}
-        onCommit={seconds => update({ seconds }, { typing: true })} />}
     </div>
     <div className={ui.builderBar} role="group" aria-label="Screen Actions">
       <SatinButton size="sm" aria-label="Move Screen Earlier" disabled={index <= 0} onClick={() => onChange(moveClockScreen(displayOptions, current.id, -1))}><ArrowLeft size={16} /></SatinButton>
@@ -85,19 +78,6 @@ function useDraft(value) {
     if (typeof document === 'undefined' || document.activeElement !== field.current) setDraft(String(value ?? ''));
   }, [value]);
   return [draft, setDraft, field];
-}
-
-// Seconds are kept as typed until they are a whole number in range, then stored.
-function ScreenSecondsField({ value, onCommit }) {
-  const [draft, setDraft, field] = useDraft(value);
-  return <label className={ui.tileField}><span>Seconds</span>
-    <input ref={field} type="number" aria-label="Screen Seconds" min={CLOCK_SCREEN_SECONDS_MIN} max={CLOCK_SCREEN_SECONDS_MAX} value={draft}
-      onChange={event => {
-        setDraft(event.target.value);
-        const seconds = Number(event.target.value);
-        if (Number.isInteger(seconds) && seconds >= CLOCK_SCREEN_SECONDS_MIN && seconds <= CLOCK_SCREEN_SECONDS_MAX) onCommit(seconds);
-      }} onBlur={() => setDraft(String(value))} />
-  </label>;
 }
 
 // Typing is kept locally so spaces survive; the screen stores the cleaned name.

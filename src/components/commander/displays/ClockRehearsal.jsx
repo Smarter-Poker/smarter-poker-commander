@@ -118,10 +118,9 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
   const freshMoments = () => { momentLedger.current = createClockMomentLedger(null, 'rehearsal'); setMoments([]); };
   const nowMs = Date.now();
   const base = rehearsalBoardProps(state, options, nowMs);
-  // Clock Builder Phase 4: a multi-screen preset switches screens through the sample event
-  // by the same rules as the TV; rotation turns follow the sample clock.
-  const pick = hasClockScreens(options) ? resolveClockScreen(options, base.facts, { nowMs: state.elapsed * 1000 }) : null;
-  const view = pick ? clockScreenView(options, pick.screen.id) : options;
+  // The Main Clock, as on the TV: nothing switches screen by itself.
+  const pick = hasClockScreens(options) ? resolveClockScreen(options) : null;
+  const view = pick ? clockScreenView(options, pick.id) : options;
   const { board: props, facts: simulated } = pick ? rehearsalBoardProps(state, view, nowMs) : base;
   const facts = slideImages ? { ...simulated, slideImages } : simulated;
   const backdrop = clockBackdropStyle(view.layout, facts.slideImages);
@@ -146,7 +145,7 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
           style={{ position: 'relative', ...clockThemeStyle(clockAccessibleTheme(theme, options.layout)), ...(backdrop || (image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {})) }}>
           <ClockDisplayHeader venueName={venueName} title="Sample Tournament" logo={venueLogo} fallbackLogo={venueFallbackLogo}
             logoPosition={clockLogoPosition(view.layout)} />
-          <TournamentClockBoard {...props} facts={facts} screen={pick?.screen.id}
+          <TournamentClockBoard {...props} facts={facts} screen={pick?.id}
             denominations={view.show_chip_colors === true && Array.isArray(options.chip_denominations) && options.chip_denominations.length
               ? <ClockChipDenominations chips={options.chip_denominations} /> : null} />
           <div className={board.previewFooter}>Sample Data · Rehearsal <span>Powered By Smarter Poker</span></div>

@@ -77,7 +77,7 @@ export default function TvClockLayoutEditor({ device, disabled, onSave }) {
         <label className="text-[11px] font-semibold text-[#BDD0E2] grid gap-1">Screen
           <select className={fieldClass} aria-label={`Clock Screen For ${name}`} value={draft.screen_id || ''}
             disabled={!presets || (draft.preset_id && !chosen)} onChange={event => set({ screen_id: event.target.value })}>
-            <option value="">Automatic</option>
+            <option value="">Main Clock (Default)</option>
             {(chosen ? screens : [{ id: 'main', name: 'Main Clock' }]).map(screen => <option key={screen.id} value={screen.id}>{screen.name}</option>)}
             {draft.screen_id && !chosen && draft.screen_id !== 'main' && <option value={draft.screen_id}>{draft.screen_id}</option>}
           </select>

@@ -220,9 +220,8 @@ describe('Wave 2B Pre-Launch Root-Cause Regression Laws (Floor Tablets & Tournam
     expect(payoutsSrc).toContain('/chop-agreement');
 
     const clockDisplaySrc = readSrc('pages/commander/tournaments/[id]/clock-display.js');
-    expect(clockDisplaySrc).toContain('const activePrizes = prizeAmounts.slice(0, stacks.length);');
-    expect(clockDisplaySrc).toContain('calculateICM(stacks, activePrizes)');
-    expect(clockDisplaySrc).toContain('calculateChipChop(stacks, activePrizes)');
+    // The chop calculator is the director's own tool; the room's clock shows only the clock (2027-01-02).
+    expect(clockDisplaySrc).not.toContain('icm-utils');
     expect(clockDisplaySrc).toContain('playLocalWebAudioBlindChimeFallback');
   });
 

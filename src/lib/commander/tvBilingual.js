@@ -256,6 +256,7 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'blind schedule': 'Estructura De Ciegas',
   'start time': 'Hora De Inicio',
   'starts in': 'Comienza En',
+  'waiting for start': 'Esperando El Inicio',
   'seat map': 'Mapa De Asientos',
   'this break': 'Este Descanso',
   'starting soon': 'Comienza Pronto',

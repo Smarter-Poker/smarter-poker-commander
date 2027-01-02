@@ -6,6 +6,19 @@ export function countdownDeadline(previous, level, remainingMs, receivedAt, oneW
   return { level, deadline };
 }
 
+const NOT_STARTED = new Set(['scheduled', 'registration', 'registering']);
+
+/**
+ * Seconds until an event's scheduled start, held at 0 once it passes: the clock
+ * waits there for staff to press Start. Null once started, or with no start time.
+ */
+export function clockStartsInSeconds(tournament, clockState, nowMs) {
+  if (!NOT_STARTED.has(tournament?.status) || clockState?.status === 'running' || clockState?.isRunning || clockState?.levelStartedAt) return null;
+  const startMs = Date.parse(tournament.scheduled_start || '');
+  if (!Number.isFinite(startMs) || !(nowMs > 0)) return null;
+  return Math.max(0, Math.ceil((startMs - nowMs) / 1000));
+}
+
 export function countdownTick(deadline, now) {
   const remaining = Math.max(0, deadline - now);
   const seconds = Math.ceil(remaining / 1000);

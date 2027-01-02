@@ -20,7 +20,8 @@ import { computeAdaptivePollIntervalMs } from '../../../../src/lib/commander/pul
  * - CENTER: 66% countdown, 34% current blinds, ante and next level
  * - RIGHT: Compact prize pool and next break around scrolling payouts; top-ten stack ticker
  * - TOP: Full-width high-contrast Custom Announcement Ticker (from staff message.js)
- * - MULTI-SCREEN AUTO-ROTATION: Clock <-> Payouts <-> Chip Leaders <-> Seating <-> Schedule (+ ICM)
+ * - CLOCK ONLY (owner rule, 2027-01-02): this page never rotates or switches to another page
+ * - BEFORE THE START: counts down to the scheduled start, holds at 0:00, and waits for staff to press Start
  * - Shared soundEngine singleton (zero leaks) honoring sound_pack & edge-detected break/final-table alerts
  * - Supports ?muted=1&preview=1 (for embedded TD Clock preview) and ?preset=<id>
  */
@@ -52,11 +53,11 @@ import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commande
 import { normalizeSdColor } from '../../../../src/lib/commander/sdPaletteRuntime';
 import { useTvBurnInShield } from '../../../../src/lib/commander/tvBurnInShield';
 import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
-import { clockScreenList, clockScreenView, hasClockScreens } from '../../../../src/lib/commander/clockScreens';
+import { clockScreenView, hasClockScreens, resolveClockScreen } from '../../../../src/lib/commander/clockScreens';
 // 2026-12-14: per-TV layouts and portrait screens, and the blinds panel on a break.
-import { clockPortraitView, resolveTvClockScreen, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
+import { clockPortraitView, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
 import { clockBlindsText, clockBreakBlinds, clockShowsNextRoundLine } from '../../../../src/lib/commander/clockBreakBlinds';
-import { countdownDeadline, countdownTick, pairedClockTournament, clockVoiceRequested } from '../../../../src/lib/commander/clockCountdown';
+import { clockStartsInSeconds, countdownDeadline, countdownTick, pairedClockTournament, clockVoiceRequested } from '../../../../src/lib/commander/clockCountdown';
 import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
@@ -227,22 +228,9 @@ function formatClock(seconds) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-function formatMoney(n) {
-  if (!n && n !== 0) return '$0.00';
-  return '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
 function formatChipCount(n) {
   if (!n) return '0';
   return Number(n).toLocaleString();
-}
-
-function formatOrdinal(n) {
-  const num = Number(n);
-  if (!Number.isFinite(num) || num <= 0) return '-';
-  const s = ['th', 'st', 'nd', 'rd'];
-  const v = num % 100;
-  return num + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
 export function lateRegCloseDate(blindStructure, currentLevelIdx, remainingSeconds, lateRegLevels, nowMs) {
@@ -360,22 +348,6 @@ export function computeServerDrift(serverNowMs, reqStartMs, reqEndMs) {
 
 const DEFAULT_THEME = DEFAULT_CLOCK_THEME;
 
-const SCREENS = {
-  CLOCK: 'clock',
-  PAYOUTS: 'payouts',
-  LEADERS: 'leaders',
-  SEATING: 'seating',
-  SCHEDULE: 'schedule',
-  ICM: 'icm',
-};
-
-const ROTATABLE_SCREENS = [
-  { key: SCREENS.CLOCK, label: 'Clock' },
-  { key: SCREENS.PAYOUTS, label: 'Payouts' },
-  { key: SCREENS.LEADERS, label: 'Chip Leaders' },
-  { key: SCREENS.SEATING, label: 'Seating' },
-  { key: SCREENS.SCHEDULE, label: 'Schedule' },
-];
 const CLOCK_SYNC_FAST_MS = 3000;
 const KNOWN_VOICE_IDS = new Set(['gideon', 'helena', 'fraser', 'mateo']);
 
@@ -460,7 +432,6 @@ export default function ClockDisplay() {
   const [data, setData] = useState(null);
   const [analyticsMod, setAnalyticsMod] = useState(null);
   const [templatesMod, setTemplatesMod] = useState(null);
-  const [icmMod, setIcmMod] = useState(null);
   const [clockMomentsMod, setClockMomentsMod] = useState(null);
   const [boardMod, setBoardMod] = useState(null);
   const clockMomentsModRef = useRef(null);
@@ -590,9 +561,6 @@ export default function ClockDisplay() {
   const [preset, setPreset] = useState(null);
   // Scheduled Layouts: when the room schedule next starts or ends a window.
   const [presetChangeAt, setPresetChangeAt] = useState(null);
-  const [activeScreen, setActiveScreen] = useState(SCREENS.CLOCK);
-  // Clock Builder Phase 4: a screen of the preset staff forced from the clock controls (null: automatic).
-  const [forcedScreenId, setForcedScreenId] = useState(null);
   const [handTimerActive, setHandTimerActive] = useState(false);
   const [handTimerSeconds, setHandTimerSeconds] = useState(60);
   const [burnInOffset, setBurnInOffset] = useState({ x: 0, y: 0 });
@@ -665,21 +633,6 @@ export default function ClockDisplay() {
   const nextRead = useRef(0);
   const appliedRead = useRef(0);
 
-  // Configurable TV multi-screen auto-rotation (defaults initialized from preset or manual toggle)
-  const [rotationEnabled, setRotationEnabled] = useState(false);
-  const [rotationIntervalSec, setRotationIntervalSec] = useState(15);
-  const [rotationScreens, setRotationScreens] = useState([
-    SCREENS.CLOCK,
-    SCREENS.PAYOUTS,
-    SCREENS.LEADERS,
-    SCREENS.SEATING,
-  ]);
-  const rotationUserTouchedRef = useRef(false);
-  const presetRotationRef = useRef(false);
-
-  // Editable ICM/Chop state
-  const [editableStacks, setEditableStacks] = useState([]);
-  const [chopMode, setChopMode] = useState('icm');
   const [payoutPage, setPayoutPage] = useState(0);
   // Keep the wall-time interval only when the server-aligned tick is idle.
   const running = !ended && !loadError && data?.clock?.clock_state?.status === 'running';
@@ -690,7 +643,6 @@ export default function ClockDisplay() {
   useWakeLock();
   const isRunningRef = useRef(false);
   const controlsTimeoutRef = useRef(null);
-  const cycleRef = useRef(null);
   const prevLevelRef = useRef(null);
   const lastBreakAlertKeyRef = useRef(null);
   const prevFinalTableRef = useRef(false);
@@ -945,52 +897,6 @@ export default function ClockDisplay() {
     }, 30000);
     return () => clearInterval(interval);
   }, [preset, displayPrefs.burnInShift]);
-
-  // Hydrate default rotation settings from clock preset unless staff customized them live
-  useEffect(() => {
-    // A multi-screen preset switches by its own triggers (clockScreens.js): the older
-    // rotation stays off so the room never has two rotations fighting over the TV.
-    if (hasClockScreens(preset?.display_options)) {
-      presetRotationRef.current = false;
-      rotationUserTouchedRef.current = false;
-      setRotationEnabled(false);
-      setActiveScreen(SCREENS.CLOCK);
-      return;
-    }
-    setForcedScreenId(null);
-    if (rotationUserTouchedRef.current) return;
-    const opts = preset?.display_options || {};
-    const enabled = Boolean(opts.screen_cycle_enabled);
-    if (!enabled && presetRotationRef.current) setActiveScreen(SCREENS.CLOCK);
-    presetRotationRef.current = enabled;
-    setRotationEnabled(enabled);
-    if (!enabled) return;
-
-    const list = [SCREENS.CLOCK];
-    if (opts.show_payouts !== false) list.push(SCREENS.PAYOUTS);
-    list.push(SCREENS.LEADERS);
-    if (opts.show_seating) list.push(SCREENS.SEATING);
-    if (opts.show_schedule_preview) list.push(SCREENS.SCHEDULE);
-    setRotationScreens(prev => prev.length === list.length && prev.every((screen, i) => screen === list[i]) ? prev : list);
-    setRotationIntervalSec(Number(opts.screen_cycle_interval) || 15);
-  }, [preset]);
-
-  // Configurable multi-screen auto-rotation
-  useEffect(() => {
-    if (cycleRef.current) clearInterval(cycleRef.current);
-    if (!rotationEnabled || rotationScreens.length <= 1) return;
-    const intervalMs = Math.max(5, Number(rotationIntervalSec) || 15) * 1000;
-    cycleRef.current = setInterval(() => {
-      setActiveScreen((current) => {
-        const curIdx = rotationScreens.indexOf(current);
-        const nextIdx = curIdx >= 0 ? (curIdx + 1) % rotationScreens.length : 0;
-        return rotationScreens[nextIdx];
-      });
-    }, intervalMs);
-    return () => {
-      if (cycleRef.current) clearInterval(cycleRef.current);
-    };
-  }, [rotationEnabled, rotationScreens, rotationIntervalSec]);
 
   // Fetch clock preset
   const loadingPresetRef = useRef(null);
@@ -1806,16 +1712,7 @@ export default function ClockDisplay() {
     const onRemoteNav = (event) => {
       const dir = event?.detail?.direction;
       if (dir !== 'next' && dir !== 'prev') return;
-      const list = rotationEnabled && rotationScreens.length > 0 ? rotationScreens : [SCREENS.CLOCK];
-      if (list.length > 1) {
-        setActiveScreen((curr) => {
-          const idx = list.indexOf(curr);
-          const nextIdx = dir === 'next'
-            ? (idx + 1) % list.length
-            : (idx - 1 + list.length) % list.length;
-          return list[nextIdx];
-        });
-      } else if (payoutPageCount > 1) {
+      if (payoutPageCount > 1) {
         setPayoutPage((prev) => (dir === 'next'
           ? (prev + 1) % payoutPageCount
           : (prev - 1 + payoutPageCount) % payoutPageCount));
@@ -1823,7 +1720,7 @@ export default function ClockDisplay() {
     };
     window.addEventListener('commander-tv-remote-nav', onRemoteNav);
     return () => window.removeEventListener('commander-tv-remote-nav', onRemoteNav);
-  }, [rotationEnabled, rotationScreens, payoutPageCount]);
+  }, [payoutPageCount]);
 
   // Director-gated remote & keyboard shortcut: Space or hardware MediaPlayPause
   // toggles Pause/Resume directly on the clock display (suppressed on public/paired TVs).
@@ -2059,17 +1956,6 @@ export default function ClockDisplay() {
     controlsTimeoutRef.current = setTimeout(() => setShowControls(false), 12000);
   };
 
-  const toggleRotationScreen = (screenKey) => {
-    rotationUserTouchedRef.current = true;
-    setRotationScreens((prev) => {
-      if (prev.includes(screenKey)) {
-        if (prev.length <= 1) return prev; // Keep at least one screen
-        return prev.filter((k) => k !== screenKey);
-      }
-      return [...prev, screenKey];
-    });
-  };
-
   const goFullscreen = () => {
     if (!previewParam) requestElementFullscreen(document.documentElement);
   };
@@ -2079,7 +1965,6 @@ export default function ClockDisplay() {
   const currentLevelIdx = data?.clock?.current_level || 0;
   const currentRow = blindStructure[currentLevelIdx] || null;
   const isBreak = clockOnBreak(data, currentRow);
-  const visibleScreen = isBreak && rotationEnabled ? SCREENS.CLOCK : activeScreen;
   const tileFeeds = useClockTileFeeds({
     tournamentId: id && data?.tournament?.id === id ? id : null,
     venueId: data?.tournament?.venue_id ?? venueId,
@@ -2239,6 +2124,10 @@ export default function ClockDisplay() {
     : null;
   const liveSeconds = manualBreakSeconds ?? seconds ?? clockState.remaining_seconds ?? 0;
   const displaySeconds = loadError && lastConfirmed ? lastConfirmed.seconds : liveSeconds;
+  // Before the start the clock counts down to the scheduled time. It holds at 0:00: only staff pressing Start runs it.
+  const startsInSeconds = clockStartsInSeconds(t, clockState, effectiveNowMs);
+  const countdownText = startsInSeconds === null ? formatClock(displaySeconds) : formatClock(startsInSeconds);
+  const startStatus = startsInSeconds === null ? null : tr(startsInSeconds > 0 ? 'STARTS IN' : 'WAITING FOR START');
   const isH4H = Boolean(alerts.hand_for_hand) || t.status === 'hand_for_hand';
   const currentLevel = clock.display_level ?? (blindStructure.length
     ? blindStructure.slice(0, currentLevelIdx + 1).filter(l => !l.is_break).length
@@ -2268,7 +2157,6 @@ export default function ClockDisplay() {
     }
   }
 
-  const prizeAmounts = payouts.map(p => resolvePayoutAmount(p, prizePool));
   const playAction = resolveClockPlayAction(t.status, clockState.status);
   const playLabel = playAction === 'pause' ? 'Pause' : playAction === 'start' ? 'Start Clock' : 'Resume';
   const headerPlayLabel = playAction === 'pause' ? 'Pause Clock' : playAction === 'start' ? 'Start Clock' : 'Resume Clock';
@@ -2425,21 +2313,21 @@ export default function ClockDisplay() {
   // Clock Builder Phase 4: the preset screen showing now (forced, by trigger, or the Main Clock).
   // A preset without screens has none and draws exactly as before.
   const multiScreen = hasClockScreens(displayOpts);
-  // Per-TV layouts (2026-12-14): staff forcing, then this TV's own screen, then the triggers.
-  const screenPick = multiScreen ? resolveTvClockScreen(displayOpts, clockFacts, { forcedId: forcedScreenId, tvScreenId: tvView?.screen_id, nowMs: effectiveNowMs }) : null;
+  // A TV keeps one screen: the one staff chose for it, else the Main Clock. Nothing switches by itself.
+  const screenPick = multiScreen ? resolveClockScreen(displayOpts, tvView?.screen_id) : null;
   const explicitOrientation = router.query.orientation || router.query.rotation || deviceConfig?.config?.orientation || deviceConfig?.config?.rotation_deg || deviceConfig?.orientation;
   const tvOrientation = explicitOrientation ? resolveTvOrientation(router.query.orientation, deviceConfig, router.query.rotation) : (viewportPortrait ? 'portrait' : 'landscape');
   const portraitBoard = tvClockIsPortrait(tvView, tvOrientation);
   const screenOpts = portraitBoard
-    ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockPortraitView(displayOpts, screenPick?.screen.id || 'main') }
-    : screenPick ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockScreenView(displayOpts, screenPick.screen.id) } : displayOpts;
+    ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockPortraitView(displayOpts, screenPick?.id || 'main') }
+    : screenPick ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockScreenView(displayOpts, screenPick.id) } : displayOpts;
   // Timed custom tiles, message expiry and rotating screens still need a page
   // tick. The ordinary playing and scheduled break boards need only digits.
   const timedTiles = ['time_to_color_up', 'elapsed_time', 'current_time', 'starts_in', 'late_registration'];
   const layout = screenOpts.layout;
   const timeDependent = timedTiles.some(key => layout?.grid?.cells?.[key] ||
     Object.values(layout?.zones || {}).some(items => Array.isArray(items) && items.includes(key)));
-  const digitsOnly = running && visibleScreen === SCREENS.CLOCK && !multiScreen && !timeDependent &&
+  const digitsOnly = running && !multiScreen && !timeDependent &&
     !(messageActive && currentMessage?.expires_at) && !mysteryRevealActive && manualBreakSeconds == null &&
     !isClockPausedNow && Number.isFinite(clockAnchorRef.current?.deadline);
   isolateTicks.current = digitsOnly;
@@ -2458,7 +2346,6 @@ export default function ClockDisplay() {
   const hcStrip = highContrast ? { background: CLOCK_HIGH_CONTRAST.field, borderBottom: `1px solid ${CLOCK_HIGH_CONTRAST.frame[2]}`, color: CLOCK_HIGH_CONTRAST.text } : null;
   const hcPill = highContrast ? { background: CLOCK_HIGH_CONTRAST.field, border: `1px solid ${CLOCK_HIGH_CONTRAST.frame[2]}`, color: CLOCK_HIGH_CONTRAST.text } : null;
   const hcWords = highContrast ? { color: CLOCK_HIGH_CONTRAST.text } : null;
-  const presetScreens = multiScreen ? clockScreenList(displayOpts) : [];
 
   // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
   const backdropStyle = boardMod?.clockBackdropStyle ? boardMod.clockBackdropStyle(screenOpts.layout, tileFeeds.feeds.slideImages) : null;
@@ -2565,14 +2452,14 @@ export default function ClockDisplay() {
           {isMysteryBountyEvent && !previewParam && !rehearsalScene && <MysteryChestOverlay tournamentId={id} role="display" tvVolume={chestVolume} />}
           <main className={`${compactStyles.dealer} h-screen`}>
             <CompactClock variant="dealer" testId="dealer-clock" theme={preset?.theme} title={t.name || tr('Tournament')}
-              level={currentLevel} countdown={formatClock(displaySeconds)}
-              status={isBreak || currentRow?.is_break ? 'Break' : isClockPausedNow ? (isH4H ? 'Paused · Hand For Hand' : 'Paused') : isH4H ? 'Hand For Hand' : null}
+              level={currentLevel} countdown={countdownText}
+              status={startStatus ? startStatus : isBreak || currentRow?.is_break ? 'Break' : isClockPausedNow ? (isH4H ? 'Paused · Hand For Hand' : 'Paused') : isH4H ? 'Hand For Hand' : null}
               pauseReason={pauseReasonDisplay} etaSecondsLeft={isClockPausedNow ? pauseEtaSecondsLeft : null}
               finalHands={activeFinalHands} controls={dealerControls}
               blinds={isBreak || currentRow?.is_break ? (currentRow?.label || tr('Break')) : compactBlindsText(blinds)}
               ante={isBreak || currentRow?.is_break ? '' : compactAnteText(blinds)}
               next={nextKnown ? compactNextText(nextBlinds) : ''} nextTitle={nextBlinds.is_break ? 'Next Round' : 'Next Level'}
-              progress={levelSeconds > 0 ? 100 * (1 - displaySeconds / levelSeconds) : 0} tr={tr} />
+              progress={startStatus ? 0 : levelSeconds > 0 ? 100 * (1 - displaySeconds / levelSeconds) : 0} tr={tr} />
           </main>
         </TvDisplayShell>
       </>
@@ -2674,7 +2561,6 @@ export default function ClockDisplay() {
         {/* ===== HAND TIMER OVERLAY ===== */}
         {handTimerActive && (
           <ClockDisplaySecondaryViews
-            mode="hand-timer"
             handTimerSeconds={handTimerSeconds}
             onDismissHandTimer={() => setHandTimerActive(false)}
           />
@@ -2715,89 +2601,7 @@ export default function ClockDisplay() {
               Hand Timer
             </SatinButton>
 
-            {/* Preset Screens (Clock Builder Phase 4): force one, or return to automatic switching. */}
-            {multiScreen && (
-              <div role="group" aria-label="Preset Screens" data-clock-screen-controls="1" style={{ display: 'flex', gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
-                <SatinButton variant={!forcedScreenId && activeScreen === SCREENS.CLOCK ? 'primary' : 'ghost'}
-                  type="button" aria-pressed={!forcedScreenId && activeScreen === SCREENS.CLOCK}
-                  onClick={() => { setForcedScreenId(null); setActiveScreen(SCREENS.CLOCK); }}
-                  style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13 }}
-                >
-                  {tr('Automatic')}
-                </SatinButton>
-                {presetScreens.map(screen => (
-                  <SatinButton variant={forcedScreenId === screen.id && activeScreen === SCREENS.CLOCK ? 'primary' : 'ghost'}
-                    type="button" key={screen.id} data-clock-force-screen={screen.id}
-                    aria-pressed={forcedScreenId === screen.id && activeScreen === SCREENS.CLOCK}
-                    onClick={() => { setForcedScreenId(screen.id); setActiveScreen(SCREENS.CLOCK); }}
-                    style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13 }}
-                  >
-                    {screen.name}
-                  </SatinButton>
-                ))}
-              </div>
-            )}
-
-            {/* Screen Switcher */}
-            <div style={{ display: 'flex', gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
-              {[
-                { key: SCREENS.CLOCK, label: 'Clock' },
-                { key: SCREENS.PAYOUTS, label: 'Payouts' },
-                { key: SCREENS.LEADERS, label: 'Leaders' },
-                { key: SCREENS.SEATING, label: 'Seating' },
-                { key: SCREENS.SCHEDULE, label: 'Schedule' },
-                { key: SCREENS.ICM, label: 'ICM' },
-              ].map(({ key, label }) => (
-                <SatinButton variant={activeScreen === key ? 'primary' : 'ghost'}
-                  type="button"
-                  key={key}
-                  onClick={() => { setActiveScreen(key); if (key === SCREENS.CLOCK) setForcedScreenId(null); }}
-                  style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: activeScreen === key ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
-                >
-                  {label}
-                </SatinButton>
-              ))}
-            </div>
-
-            {/* Auto-Rotation Kiosk Controls (a multi-screen preset switches by its own triggers instead) */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 8, flexWrap: 'wrap' }}>
-              {!multiScreen && <SatinButton variant={rotationEnabled ? 'primary' : 'ghost'}
-                type="button"
-                onClick={() => {
-                  rotationUserTouchedRef.current = true;
-                  setRotationEnabled(prev => !prev);
-                }}
-                style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: rotationEnabled ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
-              >
-                {rotationEnabled ? `Auto-Rotate: On (${rotationIntervalSec}s)` : 'Auto-Rotate: Off'}
-              </SatinButton>}
-              {rotationEnabled && (
-                <>
-                  {[10, 15, 30].map((sec) => (
-                    <SatinButton variant={rotationIntervalSec === sec ? 'primary' : 'ghost'}
-                      type="button"
-                      key={sec}
-                      onClick={() => { rotationUserTouchedRef.current = true; setRotationIntervalSec(sec); }}
-                      style={{ ...S.controlBtn, padding: '6px 10px', fontSize: 12, borderColor: rotationIntervalSec === sec ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
-                    >
-                      {sec}s
-                    </SatinButton>
-                  ))}
-                  {ROTATABLE_SCREENS.map(({ key, label }) => {
-                    const included = rotationScreens.includes(key);
-                    return (
-                      <SatinButton variant={included ? 'primary' : 'ghost'}
-                        type="button"
-                        key={`rot-${key}`}
-                        onClick={() => toggleRotationScreen(key)}
-                        style={{ ...S.controlBtn, padding: '6px 10px', fontSize: 12, borderColor: included ? '#1054AE' : 'rgba(255,255,255,0.15)', opacity: included ? 1 : 0.55 }}
-                      >
-                        {included ? '✓ ' : ''}{label}
-                      </SatinButton>
-                    );
-                  })}
-                </>
-              )}
               <SatinButton variant={effectiveMuted ? 'danger' : 'ghost'}
                 type="button"
                 onClick={() => setIsMuted(prev => !prev)}
@@ -3231,15 +3035,14 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        {/* ===== MAIN CONTENT - SCREEN SWITCHER ===== */}
-        {visibleScreen === SCREENS.CLOCK && (
+        {/* ===== MAIN CONTENT - THE CLOCK, ALWAYS ===== */}
           <TournamentClockBoard
             pulse={digitsOnly ? { source: pulse, format: formatClock, deadline: clockAnchorRef.current.deadline,
               duration: (currentRow?.duration || currentRow?.duration_minutes || 0) * 60,
               breakOffset: nextBreakSec == null ? null : Math.max(0, nextBreakSec - displaySeconds),
             } : null}
-            countdown={formatClock(displaySeconds)} level={currentLevel}
-            status={(isBreak || currentRow?.is_break)
+            countdown={countdownText} level={currentLevel}
+            status={startStatus ? startStatus : (isBreak || currentRow?.is_break)
               ? (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : breakBannerStatus)
               : isClockPausedNow
                 ? (isH4H ? `${tr('PAUSED')} · ${tr('HAND FOR HAND')}` : tr('PAUSED'))
@@ -3254,7 +3057,7 @@ export default function ClockDisplay() {
               : `${(blinds.small_blind || 0).toLocaleString()} / ${(blinds.big_blind || 0).toLocaleString()}`}
             blindsTitle={breakBlinds ? breakBlinds.title : undefined}
             ante={formatAnteLabel(breakBlinds ? breakBlinds.row : blinds)} onTimerClick={toggleControls}
-            progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
+            progress={startStatus ? 0 : (currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
             nextRoundTitle={nextBlinds.is_break ? tr('Next Round') : tr('Next Level')}
             nextRound={screenOpts.show_next_round !== false && clockShowsNextRoundLine(breakBlinds, nextBlinds) ? (nextBlinds.is_break
               ? <>{tr('Break')} ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
@@ -3264,241 +3067,10 @@ export default function ClockDisplay() {
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} eliminationName={momentSettings.eliminationTicker && momentQueue[0]?.kind === 'knockout' ? momentQueue[0].name : null} payoutPage={payoutPage}
-            tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.screen.id} bilingual={bilingual}
+            tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.id} bilingual={bilingual}
             denominations={screenOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && phonePageUrl ? <><ClockQr target={phonePageUrl} minModulePixels={3} label="Live Tournament Phone View QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />
-
-        )}
-
-        {/* ===== SECONDARY ROTATION SCREENS (PAYOUTS / LEADERS / SEATING / SCHEDULE) ===== */}
-        {visibleScreen === SCREENS.PAYOUTS && (
-          <ClockDisplaySecondaryViews
-            mode="payouts"
-            prizePool={prizePool}
-            payouts={payouts}
-            resolvePayoutAmount={resolvePayoutAmount}
-            resolvePayoutPct={resolvePayoutPct}
-            formatMoney={formatMoney}
-            formatOrdinal={formatOrdinal}
-            themeText={theme.text}
-          />
-        )}
-        {visibleScreen === SCREENS.LEADERS && (
-          <ClockDisplaySecondaryViews
-            mode="leaders"
-            chipLeaders={chipLeaders}
-            avgStack={avgStack}
-            playersIn={playersIn}
-            formatChipCount={formatChipCount}
-          />
-        )}
-        {visibleScreen === SCREENS.SEATING && (
-          <ClockDisplaySecondaryViews
-            mode="seating"
-            tablesList={tablesList}
-            playersIn={playersIn}
-            formatChipCount={formatChipCount}
-          />
-        )}
-        {/* ===== SCHEDULE SCREEN ===== */}
-        {visibleScreen === SCREENS.SCHEDULE && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-            <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: 3, color: '#F2F7FF', marginBottom: 18, textTransform: 'uppercase' }}>
-              Blind Schedule
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto auto auto', gap: '10px 28px', fontSize: 22, fontWeight: 600 }}>
-              <span style={{ fontWeight: 700, opacity: 0.6, fontSize: 15 }}>Level</span>
-              <span style={{ fontWeight: 700, opacity: 0.6, fontSize: 15 }}>Small</span>
-              <span style={{ fontWeight: 700, opacity: 0.6, fontSize: 15 }}>Big</span>
-              <span style={{ fontWeight: 700, opacity: 0.6, fontSize: 15 }}>Ante</span>
-              <span style={{ fontWeight: 700, opacity: 0.6, fontSize: 15 }}>Time</span>
-              {blindStructure.slice(Math.max(0, currentLevelIdx - 1), currentLevelIdx + 7).map((level, i) => {
-                const rowIdx = Math.max(0, currentLevelIdx - 1) + i;
-                const levelNum = blindStructure.slice(0, rowIdx + 1).filter(l => !l.is_break).length;
-                const isCurrent = rowIdx === currentLevelIdx;
-                const rowColor = isCurrent ? '#F2F7FF' : theme.text;
-                const rowStyle = isCurrent
-                  ? { color: rowColor, fontWeight: 800, borderBottom: '2px solid #1054AE', paddingBottom: 2 }
-                  : { color: rowColor, fontWeight: 600 };
-                return (
-                  <React.Fragment key={i}>
-                    <span style={rowStyle}>
-                      {level.is_break ? (level.label || 'Break') : levelNum}
-                    </span>
-                    <span style={rowStyle}>{level.is_break ? '-' : (level.small_blind || 0).toLocaleString()}</span>
-                    <span style={rowStyle}>{level.is_break ? '-' : (level.big_blind || 0).toLocaleString()}</span>
-                    <span style={rowStyle}>
-                      {level.is_break ? '-' : (level.ante > 0 ? formatAnteLabel(level) : '-')}
-                    </span>
-                    <span style={rowStyle}>{(level.duration ?? level.duration_minutes) || '-'}m</span>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ===== ICM / CHOP CALCULATOR SCREEN ===== */}
-        {visibleScreen === SCREENS.ICM && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: 20, overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, marginBottom: 12, flexShrink: 0 }}>
-              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: 3, opacity: 0.7, textTransform: 'uppercase' }}>
-                {chopMode === 'icm' ? 'ICM Chop Calculator' : 'Chip Chop Calculator'}
-              </div>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <SatinButton variant={chopMode === 'icm' ? 'primary' : 'ghost'}
-                  type="button"
-                  onClick={() => setChopMode('icm')}
-                  style={{ padding: '6px 16px', borderRadius: 6, border: '2px solid', borderColor: chopMode === 'icm' ? '#1054AE' : 'rgba(255,255,255,0.2)', color: '#FFFFFF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-                >
-                  ICM
-                </SatinButton>
-                <SatinButton variant={chopMode === 'chip_chop' ? 'primary' : 'ghost'}
-                  type="button"
-                  onClick={() => setChopMode('chip_chop')}
-                  style={{ padding: '6px 16px', borderRadius: 6, border: '2px solid', borderColor: chopMode === 'chip_chop' ? '#1054AE' : 'rgba(255,255,255,0.2)', color: '#FFFFFF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Chip Chop
-                </SatinButton>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 20, marginBottom: 12, flexShrink: 0 }}>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>
-                Prize Pool: <span style={{ color: '#F2F7FF' }}>{formatMoney(prizePool)}</span>
-              </div>
-              <SatinButton variant="primary"
-                type="button"
-                onClick={() => {
-                  const stacks = [...asArray(stats.player_stacks)].filter(p => p.chips > 0).sort((a, b) => b.chips - a.chips);
-                  setEditableStacks(stacks.map(p => ({ name: p.name || 'Player', chips: p.chips })));
-                }}
-                style={{ padding: '6px 14px', borderRadius: 6, border: '2px solid rgba(16, 84, 174, 0.5)', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-              >
-                Load From Tournament
-              </SatinButton>
-              <SatinButton variant="primary"
-                type="button"
-                onClick={() => {
-                  setEditableStacks([...editableStacks, { name: `Player ${editableStacks.length + 1}`, chips: 0 }]);
-                }}
-                style={{ padding: '6px 14px', borderRadius: 6, border: '2px solid rgba(16, 84, 174,0.5)', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-              >
-                + Add Player
-              </SatinButton>
-              <div style={{ fontSize: 13, opacity: 0.65 }}>{editableStacks.length} Players</div>
-            </div>
-
-            {editableStacks.length > 0 ? (
-              <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '34px 1fr 140px 140px 140px 84px 36px', gap: '0 12px', padding: '6px 8px', position: 'sticky', top: 0, background: 'rgba(13,25,46,0.95)', zIndex: 2 }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>#</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>Player</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>Chips</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>{chopMode === 'icm' ? 'ICM Value' : 'Chop Value'}</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>{chopMode === 'icm' ? 'Chip Chop' : 'Vs ICM'}</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>Equity</span>
-                  <span></span>
-                </div>
-
-                {(() => {
-                  const stacks = editableStacks.map(p => p.chips).filter(c => c > 0);
-                  const activePrizes = prizeAmounts.slice(0, stacks.length);
-                  if (!icmMod && stacks.length > 1) {
-                    import('../../../../src/lib/commander/icm-utils').then((m) => setIcmMod(m)).catch(() => {});
-                  }
-                  const icm = stacks.length > 1 && icmMod?.calculateICM ? icmMod.calculateICM(stacks, activePrizes) : [];
-                  const chipChop = stacks.length > 1 && icmMod?.calculateChipChop ? icmMod.calculateChipChop(stacks, activePrizes) : [];
-                  let icmIdx = 0;
-
-                  return editableStacks.map((player, i) => {
-                    const isValid = player.chips > 0;
-                    const icmRow = isValid ? icm[icmIdx] : null;
-                    const chopRow = isValid ? chipChop[icmIdx] : null;
-                    if (isValid) icmIdx++;
-
-                    return (
-                      <div key={i} style={{
-                        display: 'grid',
-                        gridTemplateColumns: '34px 1fr 140px 140px 140px 84px 36px',
-                        gap: '0 12px',
-                        padding: '6px 8px',
-                        alignItems: 'center',
-                        background: i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'transparent',
-                        borderBottom: '1px solid rgba(255,255,255,0.06)',
-                      }}>
-                        <span style={{ fontSize: 14, fontWeight: 800, opacity: 0.5 }}>{i + 1}</span>
-                        <input
-                          value={player.name}
-                          onChange={e => {
-                            const updated = [...editableStacks];
-                            updated[i] = { ...updated[i], name: e.target.value };
-                            setEditableStacks(updated);
-                          }}
-                          style={{
-                            background: 'rgba(255,255,255,0.08)',
-                            border: '1px solid rgba(255,255,255,0.15)',
-                            borderRadius: 4,
-                            padding: '5px 8px',
-                            color: '#FFFFFF',
-                            fontSize: 14,
-                            fontWeight: 600,
-                            fontFamily: "var(--font-inter), sans-serif",
-                            width: '100%',
-                          }}
-                        />
-                        <input
-                          type="number"
-                          value={player.chips || ''}
-                          onChange={e => {
-                            const updated = [...editableStacks];
-                            updated[i] = { ...updated[i], chips: parseInt(e.target.value, 10) || 0 };
-                            setEditableStacks(updated);
-                          }}
-                          style={{
-                            background: 'rgba(255,255,255,0.08)',
-                            border: '1px solid rgba(255,255,255,0.15)',
-                            borderRadius: 4,
-                            padding: '5px 8px',
-                            color: '#FFFFFF',
-                            fontSize: 14,
-                            fontWeight: 700,
-                            fontFamily: "var(--font-inter), sans-serif",
-                            width: '100%',
-                            textAlign: 'right',
-                          }}
-                        />
-                        <span style={{ color: '#F2F7FF', fontWeight: 700, fontSize: 15, textAlign: 'right' }}>
-                          {isValid && icmRow ? formatMoney(chopMode === 'icm' ? icmRow.equity : chopRow?.chop || 0) : '-'}
-                        </span>
-                        <span style={{ color: '#F2F7FF', fontWeight: 700, fontSize: 15, textAlign: 'right' }}>
-                          {isValid && chopRow ? formatMoney(chopMode === 'icm' ? chopRow.chop : icmRow?.equity || 0) : '-'}
-                        </span>
-                        <span style={{ opacity: 0.7, fontSize: 13, textAlign: 'right' }}>
-                          {isValid && icmRow ? `${icmRow.percentage}%` : '-'}
-                        </span>
-                        <SatinButton variant="danger"
-                          type="button"
-                          aria-label="Remove Player"
-                          onClick={() => setEditableStacks(editableStacks.filter((_, j) => j !== i))}
-                          style={{ border: '1px solid rgba(239,68,68,0.3)', borderRadius: 4, color: '#EF4444', fontSize: 14, cursor: 'pointer', padding: '4px 8px', fontWeight: 700 }}
-                        >
-                          ×
-                        </SatinButton>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
-            ) : (
-              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 16, opacity: 0.55 }}>
-                <div style={{ fontSize: 20, fontWeight: 700 }}>No Players Entered</div>
-                <div style={{ fontSize: 14 }}>Click Load From Tournament Or Add Player To Begin</div>
-              </div>
-            )}
-          </div>
-        )}
 
         {!rehearsalScene && resolvedVenueId
           ? <FloorStatusStrip venueId={resolvedVenueId} strings={data?.dealer_strings} deviceConfig={deviceConfig} showPoweredBy={true} />

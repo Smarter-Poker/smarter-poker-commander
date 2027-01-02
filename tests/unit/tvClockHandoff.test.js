@@ -33,11 +33,13 @@ describe('TV tournament transitions', () => {
     resetServerClockOffset();
     try {
       updateServerClockOffset(target - 5200, target - 100, target - 5000);
-      expect(formatCountdown(start, getSyncedServerNowMs(target - 5050))).toBe('00:00:01');
+      expect(formatCountdown(start, getSyncedServerNowMs(target - 5050))).toBe('0:01');
       expect(buildClockFacts({ tournament: { scheduled_start: start }, started: false, nowMs: target - 50 }).startsInSeconds).toBe(1);
-      expect(formatCountdown(start, getSyncedServerNowMs(target - 5000))).toBe('00:00:00');
-      expect(formatCountdown(start, target + 1)).toBe('00:00:00');
-      expect(formatCountdown('unknown', target)).toBe('--:--:--');
+      expect(formatCountdown(start, getSyncedServerNowMs(target - 5000))).toBe('0:00');
+      expect(formatCountdown(start, target + 1)).toBe('0:00');
+      // The owner's own example: 9:13 to noon is 167 minutes, counted in minutes and seconds.
+      expect(formatCountdown(start, target - (166 * 60 + 82) * 1000)).toBe('167:22');
+      expect(formatCountdown('unknown', target)).toBe('--:--');
     } finally { resetServerClockOffset(); }
   });
 

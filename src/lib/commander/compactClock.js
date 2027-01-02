@@ -5,6 +5,7 @@
  * tournament's own feed, and nothing from one tournament can reach the other.
  */
 import { apiData } from './apiShape';
+import { clockStartsInSeconds } from './clockCountdown';
 import { normalizeClockPreset } from './clockLayout';
 
 const n = value => Number(value) || 0;
@@ -71,8 +72,10 @@ export function compactClockFromFeed(json, receivedAt = Date.now()) {
   const estimatedResumeSecondsLeft = (rawEta !== null && rawEta !== undefined && rawEta !== '' && Number.isFinite(Number(rawEta)))
     ? Number(rawEta)
     : null;
+  const startsAt = clockStartsInSeconds(t, clock, receivedAt) === null ? null : t.scheduled_start;
   return {
     id: String(t.id),
+    startsAt,
     title: t.name || 'Tournament',
     status: t.status || null,
     presetId: preset?.id || null,
@@ -100,6 +103,8 @@ export function compactClockFromFeed(json, receivedAt = Date.now()) {
 /** Seconds left on a compact clock at `nowMs`: counting only while running. */
 export function compactSecondsAt(clock, nowMs = Date.now()) {
   if (!clock) return 0;
+  // Before the start: the time to it, held at 0 until staff press Start.
+  if (clock.startsAt) return Math.max(0, Math.ceil((Date.parse(clock.startsAt) - nowMs) / 1000));
   if (!clock.running) return clock.seconds;
   return Math.max(0, clock.seconds - Math.floor(Math.max(0, nowMs - clock.anchorAt) / 1000));
 }
@@ -113,6 +118,7 @@ export function compactEtaSecondsAt(clock, nowMs = Date.now()) {
 /** "Break", "Paused", "Hand For Hand" or null: the one status line under the level. */
 export function compactStatusText(clock) {
   if (!clock) return null;
+  if (clock.startsAt) return 'Starts In';
   if (clock.isBreak) return 'Break';
   if (clock.paused) return clock.handForHand ? 'Paused · Hand For Hand' : 'Paused';
   if (clock.handForHand) return 'Hand For Hand';

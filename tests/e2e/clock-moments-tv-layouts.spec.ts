@@ -310,7 +310,7 @@ test('a portrait TV with no setting draws the portrait version of a multi-screen
   await page.setViewportSize({ width: 1080, height: 1920 });
   await page.goto(clockUrl());
   await expect(page.locator('[data-clock-orientation]').first()).toHaveAttribute('data-clock-orientation', 'portrait');
-  await expect(page.locator('[data-clock-board]').first()).toHaveAttribute('data-clock-screen', clockScreenList(options)[1].id);
+  await expect(page.locator('[data-clock-board]').first()).toHaveAttribute('data-clock-screen', 'main');
   await expect(page.locator('[data-clock-board]').first()).toHaveAttribute('data-clock-layout', 'grid');
   await expect(page.locator('[data-clock-section="blinds"] h2')).toHaveText('Next Level');
   await expect(page.locator('[data-clock-section="blinds"]')).toContainText('200 / 400');
@@ -337,9 +337,11 @@ test('a saved change to a multi-screen preset, its animations and a per-TV prese
   options = normalizeClockDisplayOptions(options);
   const state = await room(context, baseURL, options);
   state.level = 1;
+  // This TV is set to the Break screen; a clock never moves to it by itself.
+  state.tvView = { screen_id: breakId };
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.install({ time: new Date('2026-12-14T20:00:00.000Z') });
-  await page.goto(clockUrl());
+  await page.goto(clockUrl('?device_id=tv-moments-1&venue_id=990514'));
   await expect(page.locator('[data-clock-board]').first()).toHaveAttribute('data-clock-screen', breakId);
   await expect(page.locator('[data-clock-tile="chip_counts"]')).toHaveCount(1);
   await page.evaluate(() => { (window as any).__sameLoad = 'live'; });

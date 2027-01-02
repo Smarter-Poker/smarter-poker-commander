@@ -5,31 +5,20 @@
  * `cleanClockScreens`). This module owns everything else about them, pure and
  * client-safe, so the TV, the editor preview and the tests share one set of rules:
  *  - views: the display options one screen is drawn and edited with;
- *  - switching: which screen a clock shows at a moment (resolveClockScreen);
+ *  - choosing: which screen a clock shows (resolveClockScreen);
  *  - editing: add, rename, reorder, duplicate, delete and set a trigger;
  *  - the starting layout of each built-in screen kind.
  *
- * SWITCHING PRECEDENCE (highest first):
- *  1. A screen staff forced from the clock controls (until they return to automatic).
- *  2. Before Start: the event has not started.
- *  3. On Break: a scheduled or manual break is running.
- *  4. Final Table: players remaining at or below the final table size, or staff called it.
- *  5. In The Money: players remaining at or below the places paid.
- *  6. Always In Rotation: the rotation screens (the Main Clock among them when its
- *     trigger is rotation), each for its own seconds, in list order.
- *  7. Otherwise the Main Clock.
- * Manual screens show only when forced. Several screens on the winning trigger
- * take turns by their seconds. Turns follow the wall clock, so every TV showing
- * the same preset changes screen together and nothing needs a timer of its own.
- * A preset without screens is one Main Clock and switches exactly as before.
+ * WHICH SCREEN SHOWS (owner rule, 2027-01-02: a tournament clock never changes page by itself):
+ * the Main Clock, always, unless a TV is set to one of the other screens in its own
+ * settings (clockTvView.js). A saved screen keeps its `trigger` and `seconds`; nothing switches on them.
+ * A preset without screens is one Main Clock.
  */
 import {
   CLOCK_SCREEN_KINDS, CLOCK_SCREEN_MAIN_ID, CLOCK_SCREEN_MAX, CLOCK_SCREEN_NAME_MAX, CLOCK_SCREEN_SECONDS_DEFAULT,
-  CLOCK_TILES, CLOCK_ZONES, cleanClockScreens, clockScreenKind, clockShowWhen, effectiveClockLayout,
+  CLOCK_TILES, CLOCK_ZONES, cleanClockScreens, clockScreenKind, effectiveClockLayout,
   factoryClockLayout, normalizeClockLayout, sanitizeClockText,
 } from './clockLayout';
-
-export const CLOCK_SCREEN_PRECEDENCE = Object.freeze(['before_start', 'on_break', 'final_table', 'in_money', 'rotation']);
 
 const MAIN = Object.freeze({ id: CLOCK_SCREEN_MAIN_ID, kind: 'main', name: 'Main Clock', trigger: 'rotation', seconds: CLOCK_SCREEN_SECONDS_DEFAULT });
 
@@ -188,54 +177,10 @@ export function deleteClockScreen(displayOptions, screenId) {
   return storeScreens(displayOptions, clockScreenList(displayOptions).filter(item => item.id !== screenId));
 }
 
-/** Is a screen's trigger happening now? Reads the same facts the tiles read. */
-export function clockScreenMoment(trigger, facts = {}) {
-  switch (trigger) {
-    case 'before_start': return facts.beforeStart === true;
-    case 'on_break': return facts.onBreak === true;
-    case 'final_table': return facts.atFinalTable === true || facts.finalTable === true;
-    case 'in_money': return clockShowWhen('in_money', facts);
-    case 'rotation': return true;
-    default: return false;
-  }
-}
-
-/**
- * The screen a clock shows now.
- * `forcedId`: a screen staff forced from the clock controls (null: automatic).
- * `nowMs`: the server-synced time; turns between screens follow it.
- * Returns { screen, source, trigger } where source is 'forced', 'trigger' or 'main'.
- */
-export function resolveClockScreen(displayOptions, facts = {}, { forcedId = null, nowMs = null } = {}) {
+/** The screen a clock shows: the one asked for (`screenId`) when the preset has it, else the Main Clock. */
+export function resolveClockScreen(displayOptions, screenId = null) {
   const list = clockScreenList(displayOptions);
-  const main = list.find(item => item.kind === 'main') || list[0];
-  const forced = forcedId ? list.find(item => item.id === forcedId) : null;
-  if (forced) return { screen: forced, source: 'forced', trigger: forced.trigger };
-  for (const trigger of CLOCK_SCREEN_PRECEDENCE) {
-    if (!clockScreenMoment(trigger, facts)) continue;
-    const group = list.filter(item => item.trigger === trigger);
-    if (!group.length) continue;
-    return { screen: clockScreenTurn(group, nowMs), source: 'trigger', trigger };
-  }
-  return { screen: main, source: 'main', trigger: main.trigger };
-}
-
-/** Which of several screens on one trigger has its turn at `nowMs`, each for its own seconds. */
-export function clockScreenTurn(group, nowMs) {
-  if (group.length === 1 || !Number.isFinite(Number(nowMs))) return group[0];
-  const spans = group.map(item => Math.max(1, Number(item.seconds) || CLOCK_SCREEN_SECONDS_DEFAULT));
-  const cycle = spans.reduce((a, b) => a + b, 0);
-  let at = Math.floor(Number(nowMs) / 1000) % cycle;
-  for (let i = 0; i < group.length; i++) {
-    if (at < spans[i]) return group[i];
-    at -= spans[i];
-  }
-  return group[0];
-}
-
-/** The sample moment preview facts say which screen the editor shows for a moment (no forcing, no turns). */
-export function clockScreenForMoment(displayOptions, facts) {
-  return resolveClockScreen(displayOptions, facts, { nowMs: null }).screen;
+  return (screenId && list.find(item => item.id === screenId)) || list.find(item => item.kind === 'main') || list[0];
 }
 
 export { CLOCK_SCREEN_KINDS };

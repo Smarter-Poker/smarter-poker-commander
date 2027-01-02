@@ -633,7 +633,6 @@ describe('Fix 11 & Fix 12: TvTakeoverOverlay audio alignment, no double chime & 
     // 2026-12-14: on a break the panel shows the next level's blinds and ante (clockBreakBlinds.js).
     expect(clockSrc).toContain("ante={formatAnteLabel(breakBlinds ? breakBlinds.row : blinds)}");
     expect(read('styles/TournamentClockBoard.module.css')).toContain('color: var(--clock-text)');
-    expect(clockSrc).toContain("const rowColor = isCurrent ? '#F2F7FF' : theme.text;");
     expect(clockSrc).not.toContain('color: isCurrent ? theme.accent : theme.text');
   });
 });

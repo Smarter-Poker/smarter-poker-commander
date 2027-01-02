@@ -13,6 +13,7 @@ import { apiData, asArray } from '../../../lib/commander/apiShape';
 import {
   compactClockFromFeed, compactEtaSecondsAt, compactSecondsAt, compactStatusText, formatCompactCountdown, pickSplitTournaments,
 } from '../../../lib/commander/compactClock';
+import { formatCountdown } from '../../../lib/commander/tvClockHandoff';
 import sc from '../../../../styles/ClockCompact.module.css';
 
 const POLL_MS = 5000;
@@ -216,10 +217,10 @@ export default function SplitClockDisplay() {
             </>
           ) : null;
           return <CompactClock key={id} variant="split" testId={`split-clock-${id}`} theme={clock.theme} title={clock.title}
-            level={clock.level} countdown={formatCompactCountdown(seconds)} status={compactStatusText(clock)}
+            level={clock.level} countdown={clock.startsAt ? formatCountdown(clock.startsAt, now) : formatCompactCountdown(seconds)} status={compactStatusText(clock)}
             pauseReason={clock.pauseReason} etaSecondsLeft={etaSeconds} finalHands={clock.finalHands} controls={controls}
             blinds={clock.blinds} ante={clock.ante} next={clock.next} nextTitle={clock.nextIsBreak ? 'Next Round' : 'Next Level'}
-            progress={clock.levelSeconds > 0 ? 100 * (1 - seconds / clock.levelSeconds) : 0} stats={clock.stats} tr={tr} />;
+            progress={!clock.startsAt && clock.levelSeconds > 0 ? 100 * (1 - seconds / clock.levelSeconds) : 0} stats={clock.stats} tr={tr} />;
         })}
       </main>
     </TvDisplayShell>
