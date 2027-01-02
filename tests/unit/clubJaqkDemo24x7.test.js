@@ -3419,7 +3419,8 @@ describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 
     expect((harness.db.tables.commander_incidents || []).length).toBeGreaterThanOrEqual(2);
     expect((harness.db.tables.commander_streams || []).some((s) => s.status === 'live')).toBe(true);
     expect((harness.db.tables.commander_analytics_daily || []).length).toBeGreaterThanOrEqual(14);
-    expect((harness.db.tables.commander_table_displays || []).length).toBeGreaterThanOrEqual(4);
+    // Real TVs register themselves; the sample floor must never invent one.
+    expect(harness.db.tables.commander_table_displays || []).toHaveLength(0);
     expect((harness.db.tables.commander_club_announcements || []).length).toBeGreaterThanOrEqual(1);
     expect((harness.db.tables.commander_tax_events || []).length).toBeGreaterThanOrEqual(1);
 

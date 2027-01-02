@@ -17,6 +17,8 @@ import { withApiSloTiming } from '../../../src/lib/commander/apiSloTracker';
 
 const ALLOWED_ROLES = ['owner', 'manager', 'floor'];
 const ONLINE_WINDOW_MS = 10 * 60 * 1000;
+// Same window as displays/status, so every page agrees on which TVs are online.
+const DISPLAY_ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const LOW_BATTERY_PCT = 15;
 const OFFLINE_PRINTER_STATUSES = new Set(['offline', 'paper_out', 'jammed', 'cover_open', 'error']);
 
@@ -75,7 +77,7 @@ export function buildUnifiedDeviceInventory(hardwareRows = [], displayRows = [],
   for (const row of dispList) {
     if (!row || typeof row !== 'object') continue;
     const hbMs = row.last_heartbeat ? new Date(row.last_heartbeat).getTime() : NaN;
-    const online = row.is_online === true || (Number.isFinite(hbMs) && (nowMs - hbMs) <= ONLINE_WINDOW_MS);
+    const online = row.is_online === true && Number.isFinite(hbMs) && (nowMs - hbMs) < DISPLAY_ONLINE_WINDOW_MS;
 
     devices.push({
       id: `display:${row.id ?? row.device_id ?? ''}`,

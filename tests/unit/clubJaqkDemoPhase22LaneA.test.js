@@ -576,13 +576,13 @@ describe('Phase 22 Lane A - 19-Table Enterprise Seeding & Sub-350ms Freshness Ga
 
     // Item #18: Full-Pit iPad Fleet Hardware Telemetry & Freshness Gate
     const hw = (t.commander_hardware_telemetry || []).filter((r) => r.venue_id === JAQK_VENUE_ID);
-    expect(hw.length).toBeGreaterThanOrEqual(21);
+    expect(hw.length).toBeGreaterThanOrEqual(20);
     for (const tableNum of [1, 2, 3, 4, 5, 6, 15, 16, 17]) {
       expect(hw.some((d) => d.device_key === `table-tablet-1996-t${tableNum}` && d.device_type === 'table_tablet')).toBe(true);
       expect(hw.some((d) => d.device_key === `dealer-tablet-1996-t${tableNum}` && d.device_type === 'dealer_tablet')).toBe(true);
     }
     expect(hw.some((d) => d.device_key === 'kiosk-1996-lobby' && d.device_type === 'kiosk')).toBe(true);
-    expect(hw.some((d) => d.device_key === 'tv-1996-waitlist' && d.device_type === 'tv_display')).toBe(true);
+    expect(hw.some((d) => d.device_type === 'tv_display')).toBe(false);
     expect(
       hw.some(
         (d) => d.device_key === 'printer-1996-cage' && d.device_type === 'thermal_printer' && d.printer_status === 'ready',

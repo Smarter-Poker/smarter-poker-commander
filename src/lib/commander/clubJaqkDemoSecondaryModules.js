@@ -1479,6 +1479,51 @@ async function syncClubJaqkStaffShiftsCallsAndHandoffs(
   return { floorStaffId, cashierStaffId };
 }
 
+/**
+ * A clock TV pinned to one event stays on its final screen when that event ends.
+ * Sample events are replaced through the day, so move unlocked clock TVs whose
+ * pinned event is over to the live one. Nothing else on the row is written.
+ */
+export async function advanceFinishedClockTvs(supabaseAdmin, liveTournamentId) {
+  if (!liveTournamentId) return;
+  const { data: tvs, error: tvErr } = await supabaseAdmin
+    .from('commander_table_displays')
+    .select('id, clock_tournament_id, assignment_locked')
+    .eq('venue_id', JAQK_VENUE_ID)
+    .eq('display_mode', 'clock')
+    .limit(100);
+  if (tvErr) {
+    console.warn('[clubJaqkSecondary] clock TV read warning:', tvErr.message || tvErr);
+    return;
+  }
+  const pinned = (Array.isArray(tvs) ? tvs : []).filter(
+    (d) => d.clock_tournament_id && d.clock_tournament_id !== liveTournamentId && d.assignment_locked !== true,
+  );
+  if (pinned.length === 0) return;
+
+  const { data: ended, error: endedErr } = await supabaseAdmin
+    .from('commander_tournaments')
+    .select('id')
+    .eq('venue_id', JAQK_VENUE_ID)
+    .in('id', [...new Set(pinned.map((d) => d.clock_tournament_id))])
+    .in('status', ['completed', 'cancelled']);
+  if (endedErr) {
+    console.warn('[clubJaqkSecondary] clock TV event read warning:', endedErr.message || endedErr);
+    return;
+  }
+  const endedIds = new Set((Array.isArray(ended) ? ended : []).map((t) => t.id));
+  for (const tv of pinned.filter((d) => endedIds.has(d.clock_tournament_id))) {
+    // Matching the old event keeps a reassignment made by staff meanwhile.
+    const { error: moveErr } = await supabaseAdmin
+      .from('commander_table_displays')
+      .update({ clock_tournament_id: liveTournamentId })
+      .eq('id', tv.id)
+      .eq('venue_id', JAQK_VENUE_ID)
+      .eq('clock_tournament_id', tv.clock_tournament_id);
+    if (moveErr) console.warn('[clubJaqkSecondary] clock TV move warning:', moveErr.message || moveErr);
+  }
+}
+
 async function syncClubJaqkChurnCompsActivityStreamingAndReports(
   supabaseAdmin,
   { todayChicago, nowMs, nowIso, memberPool, tables, runningGames, liveTournamentId, completedTournamentId, managerStaffId, cashierStaffId },
@@ -1985,50 +2030,9 @@ async function syncClubJaqkChurnCompsActivityStreamingAndReports(
       if (swlInsErr) console.warn('[clubJaqkSecondary] seated waitlist insert warning:', swlInsErr.message || swlInsErr);
     }
 
-    // Online Table Displays & Wall TVs (`commander_table_displays`)
-    const { data: displaysRaw, error: dispReadErr } = await supabaseAdmin
-      .from('commander_table_displays')
-      .select('id, device_id')
-      .eq('venue_id', JAQK_VENUE_ID)
-      .limit(20);
-    if (dispReadErr) console.warn('[clubJaqkSecondary] table_displays read warning:', dispReadErr.message || dispReadErr);
-    const existingDisp = Array.isArray(displaysRaw) ? displaysRaw : [];
-    if (existingDisp.length >= 4) {
-      const { error: dispUpdErr } = await supabaseAdmin
-        .from('commander_table_displays')
-        .update({
-          is_online: true,
-          last_heartbeat: nowIso,
-          reported_at: nowIso,
-          clock_tournament_id: liveTournamentId || null,
-          updated_at: nowIso,
-        })
-        .eq('venue_id', JAQK_VENUE_ID);
-      if (dispUpdErr) console.warn('[clubJaqkSecondary] table_displays heartbeat warning:', dispUpdErr.message || dispUpdErr);
-    } else {
-      const existingDevIds = new Set(existingDisp.map((d) => String(d.device_id || '')));
-      const dispSpecs = [
-        { device_id: 'jaqk-tv-lobby-main', device_name: 'Main Entrance Waitlist & Tables 65" TV', device_type: 'tv', display_mode: 'waitlist', reported_screen: 'waitlist' },
-        { device_id: 'jaqk-tv-clock-stage', device_name: 'Tournament Stage Championship Clock TV', device_type: 'tv', display_mode: 'tournament_clock', reported_screen: 'clock' },
-        { device_id: 'jaqk-tv-promos-cage', device_name: 'Cashier Cage High Hand & Jackpot Board', device_type: 'tv', display_mode: 'promotions', reported_screen: 'promotions' },
-        { device_id: 'jaqk-tablet-table-1', device_name: 'Table 1 Dealer iPad Pro (1/3 NLH)', device_type: 'tablet', display_mode: 'dealer', reported_screen: 'dealer', table_id: tableList.find((t) => Number(t.table_number) === 1)?.id || null },
-        { device_id: 'jaqk-tablet-table-3', device_name: 'Table 3 Feature RFID Dealer iPad (2/5 NLH)', device_type: 'tablet', display_mode: 'dealer', reported_screen: 'dealer', table_id: streamTable?.id || null },
-      ].filter((d) => !existingDevIds.has(d.device_id));
-      if (dispSpecs.length > 0) {
-        const { error: dispInsErr } = await supabaseAdmin.from('commander_table_displays').insert(
-          dispSpecs.map((d) => ({
-            venue_id: JAQK_VENUE_ID,
-            ...d,
-            clock_tournament_id: liveTournamentId || null,
-            is_online: true,
-            last_heartbeat: nowIso,
-            reported_at: nowIso,
-            updated_at: nowIso,
-          })),
-        );
-        if (dispInsErr) console.warn('[clubJaqkSecondary] table_displays insert warning:', dispInsErr.message || dispInsErr);
-      }
-    }
+    // Club JAQK has real paired TVs. Only a real heartbeat may create a display row
+    // or mark one online; the sample floor never does either.
+    await advanceFinishedClockTvs(supabaseAdmin, liveTournamentId);
 
     // Club Announcements (`commander_club_announcements`)
     const { data: annRaw, error: annReadErr } = await supabaseAdmin
