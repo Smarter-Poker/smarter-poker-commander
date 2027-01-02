@@ -16,6 +16,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { SANDBOX_SOURCES } from '../../../src/lib/commander/tournamentWatch';
 import { fetchTournamentToolSwitches, isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { dispatchLifecycleStage, lifecycleStageSent } from '../../../src/lib/commander/tournamentLifecycle';
+import { JAQK_VENUE_ID, runClubJaqk24x7FloorHeartbeat } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -102,6 +103,33 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
+
+    // Keep the Club JAQK 24/7 live sample room (`venue_id = 1996`) continuously
+    // populated every 15 minutes (seated cash & tournament players, active sessions,
+    // dual live tournament clocks, waitlist, and open business day).
+    let jaqkDemoHeartbeat = null;
+    try {
+      const { data: jaqkVenue, error: jaqkVenueErr } = await supabase
+        .from('poker_venues')
+        .select('id')
+        .eq('id', JAQK_VENUE_ID)
+        .maybeSingle();
+      if (jaqkVenueErr) {
+        console.warn('[cron/tournament-lifecycle] Club JAQK venue probe warning:', jaqkVenueErr.message || jaqkVenueErr);
+      } else if (Number(jaqkVenue?.id) === JAQK_VENUE_ID) {
+        const hb = await runClubJaqk24x7FloorHeartbeat(supabase, { now: new Date(nowMs) });
+        jaqkDemoHeartbeat = {
+          ok: Boolean(hb?.ok),
+          running_cash_games: hb?.runningCashGamesCount ?? 0,
+          seated_cash_players: hb?.seatedCashPlayersCount ?? 0,
+          running_tournaments: hb?.runningTournamentsCount ?? 0,
+          seated_tournament_players: hb?.seatedTournamentPlayersCount ?? 0,
+          players_in_room: hb?.playersInRoomCount ?? 0,
+        };
+      }
+    } catch (jaqkErr) {
+      console.warn('[cron/tournament-lifecycle] Club JAQK 24/7 heartbeat warning:', jaqkErr?.message || jaqkErr);
+    }
     const next26hIso = new Date(nowMs + 26 * 3600 * 1000).toISOString();
     const next2hIso = new Date(nowMs + 2 * 3600 * 1000).toISOString();
     const lookback74hIso = new Date(nowMs - 74 * 3600 * 1000).toISOString();
@@ -188,6 +216,7 @@ export default async function handler(req, res) {
         skipped_quiet_hours: skippedQuietHours,
         skipped_already_sent: skippedAlreadySent,
         plans,
+        ...(jaqkDemoHeartbeat ? { jaqk_demo_heartbeat: jaqkDemoHeartbeat } : {}),
         executed_at: nowIso,
       },
     });

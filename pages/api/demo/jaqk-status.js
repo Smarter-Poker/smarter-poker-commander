@@ -58,63 +58,107 @@ export default async function handler(req, res) {
     const db = getSupabase();
     const nowMs = Date.now();
 
-    const [{ data: cashGames, error: cashErr }, { data: waitlistRows, error: wlErr }, { data: tourneys, error: tourneyErr }] =
-      await Promise.all([
-        db
-          .from('commander_games')
-          .select('id, game_type, stakes, current_players, max_players, status')
-          .eq('venue_id', JAQK_VENUE_ID)
-          .eq('status', 'running'),
-        db
-          .from('commander_waitlist')
-          .select('id, game_type, stakes, status')
-          .eq('venue_id', JAQK_VENUE_ID)
-          .in('status', ['waiting', 'called']),
-        db
-          .from('commander_tournaments')
-          .select('id, name, status, current_level, level_time_remaining, current_entries, players_remaining, guaranteed_pool, actual_prizepool, starting_chips, total_chips_in_play, late_registration_levels, scheduled_start, actual_start, updated_at')
-          .eq('venue_id', JAQK_VENUE_ID)
-          .in('status', ['running', 'registration', 'completed'])
-          .order('scheduled_start', { ascending: false })
-          .limit(25),
-      ]);
+    const [
+      { data: cashGames, error: cashErr },
+      { data: waitlistRows, error: wlErr },
+      { data: tourneys, error: tourneyErr },
+      { data: occupiedSeats, error: seatsErr },
+    ] = await Promise.all([
+      db
+        .from('commander_games')
+        .select('id, game_type, stakes, current_players, max_players, status')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .eq('status', 'running'),
+      db
+        .from('commander_waitlist')
+        .select('id, game_type, stakes, status')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .in('status', ['waiting', 'called']),
+      db
+        .from('commander_tournaments')
+        .select('id, name, variant, status, current_level, level_time_remaining, current_entries, players_remaining, guaranteed_pool, actual_prizepool, starting_chips, total_chips_in_play, late_registration_levels, scheduled_start, actual_start, updated_at')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .in('status', ['running', 'registration', 'completed'])
+        .order('scheduled_start', { ascending: false })
+        .limit(25),
+      db
+        .from('commander_table_seats')
+        .select('table_number, seat_number')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .eq('status', 'occupied')
+        .limit(120),
+    ]);
 
     if (cashErr) console.warn('[demo/jaqk-status] games lookup warning:', cashErr.message || cashErr);
     if (wlErr) console.warn('[demo/jaqk-status] waitlist lookup warning:', wlErr.message || wlErr);
     if (tourneyErr) console.warn('[demo/jaqk-status] tournaments lookup warning:', tourneyErr.message || tourneyErr);
+    if (seatsErr) console.warn('[demo/jaqk-status] seats lookup warning:', seatsErr.message || seatsErr);
 
     const runningCashList = Array.isArray(cashGames) ? cashGames : [];
     const activeWaitlistList = Array.isArray(waitlistRows) ? waitlistRows : [];
+    const occupiedCashSeatsCount = Array.isArray(occupiedSeats) ? occupiedSeats.length : 0;
     const tourneyList = await withChipsIssued(db, Array.isArray(tourneys) ? tourneys : []);
-    const runningTourney = tourneyList.find((t) => t.status === 'running') || null;
+    const runningTourneys = tourneyList.filter((t) => t.status === 'running');
+    const runningTourney =
+      runningTourneys.find((t) => String(t.variant || '').toLowerCase() !== 'plo' && !/plo/i.test(String(t.name || '')))
+      || runningTourneys[0]
+      || null;
+    const secondaryTourney =
+      runningTourneys.find((t) => t.id !== runningTourney?.id) || null;
     const updatedMs = runningTourney ? Date.parse(runningTourney.updated_at || runningTourney.actual_start) : NaN;
-    const heartbeatStale = !runningTourney || !Number.isFinite(updatedMs) || nowMs - updatedMs > STALE_HEARTBEAT_MS;
+    const heartbeatStale =
+      !runningTourney
+      || runningTourneys.length < 2
+      || occupiedCashSeatsCount < 30
+      || !Number.isFinite(updatedMs)
+      || nowMs - updatedMs > STALE_HEARTBEAT_MS;
 
     let floor;
-    if (runningCashList.length < 4 || heartbeatStale) {
+    if (runningCashList.length < 5 || runningCashList.length > 6 || heartbeatStale) {
       floor = await runClubJaqk24x7FloorHeartbeat(db, { now: new Date(nowMs) });
     } else {
       const liveClock = computeLiveTournamentClockState(runningTourney, nowMs);
+      const secClock = secondaryTourney ? computeLiveTournamentClockState(secondaryTourney, nowMs, { maxPhysicalTables: 2, minActivePerTable: 5, maxSeatsPerTable: 8 }) : null;
       const regTourney = tourneyList.find((t) => t.status === 'registration') || null;
       const compTourney = tourneyList.find((t) => t.status === 'completed') || null;
+      const seatedTournamentPlayersCount =
+        (Number(runningTourney.players_remaining) || liveClock.playersRemaining)
+        + (secondaryTourney ? (Number(secondaryTourney.players_remaining) || secClock.playersRemaining) : 0);
       floor = {
         ok: true,
         venueId: JAQK_VENUE_ID,
         venueName: 'Club JAQK',
         heartbeatAt: runningTourney.updated_at || new Date(nowMs).toISOString(),
         runningCashGamesCount: runningCashList.length,
+        seatedCashPlayersCount: occupiedCashSeatsCount,
+        runningTournamentsCount: runningTourneys.length,
+        seatedTournamentPlayersCount,
+        playersInRoomCount: occupiedCashSeatsCount + seatedTournamentPlayersCount,
         activeWaitlistCount: activeWaitlistList.length,
         liveTournament: {
           id: runningTourney.id,
           name: runningTourney.name,
           currentLevel: liveClock.computedLevel,
           levelTimeRemaining: liveClock.levelTimeRemaining,
-          entries: liveClock.entries,
-          playersRemaining: liveClock.playersRemaining,
+          entries: Number(runningTourney.current_entries) || liveClock.entries,
+          playersRemaining: Number(runningTourney.players_remaining) || liveClock.playersRemaining,
           totalChipsInPlay: Number(runningTourney.total_chips_in_play) || 0,
           averageStack: Number(runningTourney.average_stack) || 0,
-          prizePool: Number(runningTourney.actual_prizepool || runningTourney.guaranteed_pool) || 10800,
+          prizePool: Number(runningTourney.actual_prizepool || runningTourney.guaranteed_pool) || 10000,
         },
+        secondaryLiveTournament: secondaryTourney && secClock
+          ? {
+              id: secondaryTourney.id,
+              name: secondaryTourney.name,
+              currentLevel: secClock.computedLevel,
+              levelTimeRemaining: secClock.levelTimeRemaining,
+              entries: Number(secondaryTourney.current_entries) || secClock.entries,
+              playersRemaining: Number(secondaryTourney.players_remaining) || secClock.playersRemaining,
+              totalChipsInPlay: Number(secondaryTourney.total_chips_in_play) || 0,
+              averageStack: Number(secondaryTourney.average_stack) || 0,
+              prizePool: Number(secondaryTourney.actual_prizepool || secondaryTourney.guaranteed_pool) || 4000,
+            }
+          : null,
         registeringTournament: regTourney
           ? {
               id: regTourney.id,

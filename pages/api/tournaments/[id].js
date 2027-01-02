@@ -31,7 +31,7 @@ import { isPreStart, refundTournamentMoney } from '../../../src/lib/commander/to
 const ACTIVE_TOURNAMENT_STATUSES = ['running', 'paused', 'final_table'];
 const CANCEL_PRE_START_ROLES = [...MANAGER_ROLES, 'dualrate'];
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { isPublicTournamentRow } from '../../../src/lib/commander/publicVisibility';
+import { isPublicTournamentRow, isClubJaqkSampleVenueId } from '../../../src/lib/commander/publicVisibility';
 
 let _supabase = null;
 function getSupabase() {
@@ -135,7 +135,10 @@ async function getTournament(req, res, id) {
     const isVenueStaff = !!(staffCheck && staffCheck.staff &&
       String(staffCheck.staff.venue_id) === String(tournament.venue_id));
 
-    if (!isVenueStaff && !isPublicTournamentRow(tournament)) {
+    const isPublicForCaller = isClubJaqkSampleVenueId(tournament.venue_id)
+      ? isPublicTournamentRow(tournament, { allowClubJaqkSampleVenue: true })
+      : isPublicTournamentRow(tournament);
+    if (!isVenueStaff && !isPublicForCaller) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 

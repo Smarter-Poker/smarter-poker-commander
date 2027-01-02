@@ -37,6 +37,7 @@ import {
   PROSPECT_CONTEXT_SESSION_KEY,
   demoUrlOffPlayerSite,
   extractProspectContextFromQuery,
+  releaseDemoKioskAndDeviceLocks,
   resolveJaqkDemoSurfaceKey,
 } from '../../src/lib/commander/clubJaqkDemoProspect';
 import {
@@ -441,6 +442,7 @@ export default function ClubJaqkDemoLauncherPage() {
         }
 
         try {
+          releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
           localStorage.setItem('commander_demo_mode', 'jaqk');
           localStorage.setItem('commander_active_venue_id', '1996');
         } catch {

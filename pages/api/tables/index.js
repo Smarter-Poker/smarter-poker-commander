@@ -206,20 +206,69 @@ async function handleGet(req, res, staff) {
         console.warn('[tables] live session count failed (non-critical):', e?.message || e);
       }
 
-      // Fetch tournament details for tournament tables
+      // Fetch tournament details and live seated tournament entrants for tournament tables
       try {
         const tournamentIds = [...new Set((data || []).filter(t => t.tournament_id).map(t => t.tournament_id))];
         if (tournamentIds.length > 0) {
-          const { data: tournaments, error: tournamentsErr } = await getSupabase()
-            .from('commander_tournaments')
-            .select('id, name, status, buyin_amount, buyin_fee, current_level, players_remaining, current_entries, starting_chips, tournament_type, test_batch:settings->>test_batch')
-            .in('id', tournamentIds)
-            .limit(100);
+          const [
+            { data: tournaments, error: tournamentsErr },
+            { data: tournamentEntries, error: entriesErr },
+          ] = await Promise.all([
+            getSupabase()
+              .from('commander_tournaments')
+              .select('id, name, status, buyin_amount, buyin_fee, current_level, players_remaining, current_entries, starting_chips, tournament_type, test_batch:settings->>test_batch')
+              .in('id', tournamentIds)
+              .limit(100),
+            getSupabase()
+              .from('commander_tournament_entries')
+              .select('tournament_id, table_number, seat_number, status, player_name, current_chips, registered_at')
+              .in('tournament_id', tournamentIds)
+              .in('status', ['registered', 'seated', 'active'])
+              .not('table_number', 'is', null)
+              .not('seat_number', 'is', null)
+              .order('table_number', { ascending: true })
+              .order('seat_number', { ascending: true })
+              .limit(1000),
+          ]);
           if (tournamentsErr) console.error('[tables] tournaments lookup failed:', tournamentsErr.message || tournamentsErr);
-          if (tournaments) {
-            const tournMap = Object.fromEntries(tournaments.map(t => [t.id, t]));
-            data = data.map(t => t.tournament_id ? { ...t, tournament: tournMap[t.tournament_id] || null } : t);
+          if (entriesErr) console.error('[tables] tournament entries lookup failed:', entriesErr.message || entriesErr);
+
+          const tournMap = tournaments
+            ? Object.fromEntries(tournaments.map(t => [t.id, t]))
+            : {};
+          const entriesByTourneyTable = {};
+          for (const entry of tournamentEntries || []) {
+            const key = `${entry.tournament_id}:${entry.table_number}`;
+            if (!entriesByTourneyTable[key]) entriesByTourneyTable[key] = [];
+            entriesByTourneyTable[key].push({
+              table_number: entry.table_number,
+              seat_number: entry.seat_number,
+              status: 'occupied',
+              player_name: staff?.isTvDevice
+                ? shortDisplayName(entry.player_name)
+                : entry.player_name,
+              current_chips: entry.current_chips ?? null,
+              seated_at: entry.registered_at || null,
+              is_tournament: true,
+            });
           }
+
+          data = data.map((t) => {
+            if (!t.tournament_id) return t;
+            const tournament = tournMap[t.tournament_id] || null;
+            const isLiveTournament = !tournament || ['registration', 'running', 'paused', 'final_table'].includes(String(tournament.status || '').toLowerCase());
+            const tourneySeats = isLiveTournament
+              ? (entriesByTourneyTable[`${t.tournament_id}:${t.table_number}`] || [])
+              : [];
+            const existingSeats = Array.isArray(t.seats) ? t.seats : [];
+            const mergedSeats = existingSeats.length > 0 ? existingSeats : tourneySeats;
+            return {
+              ...t,
+              tournament,
+              seats: mergedSeats,
+              seated_count: Math.max(t.seated_count || 0, mergedSeats.length),
+            };
+          });
         }
       } catch { /* tournament join non-critical */ }
     } catch {

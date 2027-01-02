@@ -1,4 +1,4 @@
-import { isPublicTournamentRow, isPublicVenueRow } from '../../../src/lib/commander/publicVisibility';
+import { isPublicTournamentRow, isPublicVenueRow, isClubJaqkSampleVenueId } from '../../../src/lib/commander/publicVisibility';
 import { venueDisplayBrand, venueLogoUrl } from '../../../src/lib/commander/venueDisplayBrand';
 /**
  * Auto-Following Live Tournament Clock Resolver API
@@ -145,13 +145,19 @@ export default async function handler(req, res) {
     const outcome = await coalesceLiveClockRead(`${venueId}:${callerScope}`, async () => {
       // Never apply a mixed schedule limit before choosing the active clock.
       // Old scheduled rows could otherwise hide every running event in the room.
-      const roomEvents = () => getSupabase()
-        .from('commander_tournaments')
-        .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level, broadcast_to_smarter, settings')
-        .eq('venue_id', venueId)
-        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-        .is('settings->>test_batch', null)
-        .or('settings->>is_test_data.is.null,settings->>is_test_data.eq.false');
+      const isJaqkVenueScopedRead = isClubJaqkSampleVenueId(venueId);
+      const roomEvents = () => {
+        let q = getSupabase()
+          .from('commander_tournaments')
+          .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level, broadcast_to_smarter, settings')
+          .eq('venue_id', venueId)
+          .is('settings->>test_batch', null)
+          .or('settings->>is_test_data.is.null,settings->>is_test_data.eq.false');
+        if (!isJaqkVenueScopedRead) {
+          q = q.or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true');
+        }
+        return q;
+      };
       const [{ data: tournaments, error: tErr }, { data: schedule, error: scheduleErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
         roomEvents().in('status', LIVE_CLOCK_ACTIVE_STATUSES).order('scheduled_start', { ascending: true }),
         roomEvents().eq('status', 'scheduled').gte('scheduled_start', new Date().toISOString())
@@ -177,7 +183,8 @@ export default async function handler(req, res) {
 
       // The selector hands off to the public clock. Apply its visibility rule
       // before ranking, and never put control fields in a cached response.
-      const visible = rows => (rows || []).filter(isPublicTournamentRow)
+      const visible = rows => (rows || [])
+        .filter((row) => isPublicTournamentRow(row, { allowClubJaqkSampleVenue: isJaqkVenueScopedRead }))
         .map(({ settings, broadcast_to_smarter, ...event }) => event);
       const list = visible(tournaments);
       const activeTournament = pickActiveLiveTournament(list);

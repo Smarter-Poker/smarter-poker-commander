@@ -20,6 +20,128 @@ const REDACTED_JAQK_EMAILS = new Set([
   'daniel@bekavactrading.com',
 ]);
 
+const JAQK_DEMO_VENUE_ID = 1996;
+const JAQK_DEMO_EMAIL_LOWER = 'demo@clubjaqk.com';
+const JAQK_REAL_OWNER_EMAIL_LOWER = 'daniel@bekavactrading.com';
+
+/**
+ * True ONLY when `storage` holds an active Club JAQK 24/7 sample staff session
+ * (`venue_id === 1996`, `demo@clubjaqk.com` / `is_demo === true` / `commander_demo_mode === 'jaqk'`).
+ * Strictly returns `false` for the real Club JAQK owner (`daniel@bekavactrading.com`
+ * or any non-demo `owner` role) and `false` for every other venue.
+ */
+export function isClubJaqkDemoBrowserSession(
+  storage = typeof window !== 'undefined' ? window.localStorage : null,
+) {
+  if (!storage || typeof storage.getItem !== 'function') return false;
+  try {
+    const rawStaff = storage.getItem('commander_staff');
+    if (!rawStaff) return false;
+    const staff = JSON.parse(rawStaff);
+    if (!staff || typeof staff !== 'object') return false;
+    if (Number(staff.venue_id) !== JAQK_DEMO_VENUE_ID) return false;
+
+    const email = String(staff.email || '').trim().toLowerCase();
+    if (email === JAQK_REAL_OWNER_EMAIL_LOWER) return false;
+    if (String(staff.role || '').trim().toLowerCase() === 'owner' && staff.is_demo !== true) {
+      return false;
+    }
+
+    return Boolean(
+      staff.is_demo === true
+      || email === JAQK_DEMO_EMAIL_LOWER
+      || storage.getItem('commander_demo_mode') === 'jaqk',
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Releases walk-up kiosk confinement (`commander_kiosk_locked` + `commander_kiosk_device_token`)
+ * when an operator or sample visitor explicitly completes an authenticated sign-in
+ * via `/commander/demo`, `/commander/login`, or `/auth/sso`, preventing a leftover
+ * kiosk lock flag in the same browser profile from immediately bouncing `/commander/dashboard`
+ * back to `/commander/kiosk?lock=1` and scrubbing the newly minted staff session.
+ */
+export function releaseKioskConfinementOnSignIn(
+  storage = typeof window !== 'undefined' ? window.localStorage : null,
+  sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
+) {
+  if (storage && typeof storage.removeItem === 'function') {
+    try {
+      storage.removeItem('commander_kiosk_locked');
+      storage.removeItem('commander_kiosk_device_token');
+      storage.removeItem('commander_kiosk_venue');
+    } catch {
+      /* ignore restricted storage */
+    }
+  }
+  if (sessionStore && typeof sessionStore.removeItem === 'function') {
+    try {
+      sessionStore.removeItem('commander_kiosk_pin_handoff');
+    } catch {
+      /* ignore restricted storage */
+    }
+  }
+}
+
+/**
+ * Clears walk-up kiosk confinement and stale Venue-1996 paired device tokens for
+ * the shared Club JAQK 24/7 sample sandbox so exploring `/commander/kiosk`,
+ * `/commander/dealer/[tableNumber]`, `/commander/tablet/[tableNumber]`, or
+ * `/commander/player/[tableNumber]` never traps or signs out the demo browser.
+ */
+export function releaseDemoKioskAndDeviceLocks(
+  storage = typeof window !== 'undefined' ? window.localStorage : null,
+  sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
+) {
+  releaseKioskConfinementOnSignIn(storage, sessionStore);
+  if (!storage || typeof storage.getItem !== 'function') return;
+  try {
+    const rawMap = storage.getItem('commander_device_credentials');
+    if (rawMap) {
+      const parsed = JSON.parse(rawMap);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        let changed = false;
+        for (const slotKey of Object.keys(parsed)) {
+          if (slotKey.startsWith('1996:')) {
+            delete parsed[slotKey];
+            changed = true;
+          }
+        }
+        if (changed) {
+          if (Object.keys(parsed).length === 0) {
+            storage.removeItem('commander_device_credentials');
+          } else {
+            storage.setItem('commander_device_credentials', JSON.stringify(parsed));
+          }
+        }
+      }
+    }
+    if (typeof storage.length === 'number' && typeof storage.key === 'function') {
+      const removeKeys = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const k = storage.key(i);
+        if (
+          k
+          && (
+            k.startsWith('commander_device_credential:1996:')
+            || k === 'commander_device_credential:1996'
+          )
+        ) {
+          removeKeys.push(k);
+        }
+      }
+      for (const k of removeKeys) {
+        storage.removeItem(k);
+      }
+    }
+  } catch {
+    /* ignore restricted storage */
+  }
+}
+
 const CHARITY_VERTICAL_RE = /\b(?:charity|charities|charity_nights|nonprofit|non-profit|fundraiser|501c3|fraternal)\b/i;
 const CHARITY_ORG_KEYWORD_RE = /\b(?:charity|charities|elks|vfw|rotary|lions|foundation|legion|knights|kiwanis|eagles|moose|shriners|nonprofit|non-profit|fundraiser|benefit)\b/i;
 const DEMO_SYNTHETIC_PHONE_RE = /^\+?1?555(?:900\d{4}|01\d{2,5})$/;

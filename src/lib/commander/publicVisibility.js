@@ -30,16 +30,33 @@ export function isPublicVenueRow(venue) {
   return true;
 }
 
+export const CLUB_JAQK_SAMPLE_VENUE_ID = 1996;
+
+/**
+ * Returns true iff `venueId` explicitly targets the Club JAQK 24/7 sample room
+ * (`venue_id = 1996`), allowing venue-scoped Kiosk, Lobby, Wall TV, and Public
+ * Clock surfaces to display Club JAQK's 24/7 live sample tournaments while
+ * cross-venue Smarter.Poker player directories continue to exclude
+ * `broadcast_to_smarter === false`.
+ */
+export function isClubJaqkSampleVenueId(venueId) {
+  return Number(venueId) === CLUB_JAQK_SAMPLE_VENUE_ID;
+}
+
 /**
  * Returns true iff a `commander_tournaments` row is publicly visible to
  * unauthenticated / non-staff callers:
- * - broadcast enabled (`broadcast_to_smarter !== false`, treating `null` as enabled)
+ * - broadcast enabled (`broadcast_to_smarter !== false`, treating `null` as enabled),
+ *   UNLESS `allowClubJaqkSampleVenue === true` on a venue-scoped Club JAQK (`1996`) read
  * - not a test/QA row (`settings.test_batch == null && settings.is_test_data !== true`)
  * - if joined with `poker_venues`, the venue itself passes `isPublicVenueRow`
  */
-export function isPublicTournamentRow(tournament) {
+export function isPublicTournamentRow(tournament, options = undefined) {
   if (!tournament || typeof tournament !== 'object') return false;
-  if (tournament.broadcast_to_smarter === false) return false;
+  const allowJaqkVenueRead =
+    Boolean(options?.allowClubJaqkSampleVenue)
+    && isClubJaqkSampleVenueId(tournament.venue_id ?? tournament.poker_venues?.id);
+  if (tournament.broadcast_to_smarter === false && !allowJaqkVenueRead) return false;
   if (tournament.settings && typeof tournament.settings === 'object') {
     if (tournament.settings.test_batch != null) return false;
     if (tournament.settings.is_test_data === true) return false;

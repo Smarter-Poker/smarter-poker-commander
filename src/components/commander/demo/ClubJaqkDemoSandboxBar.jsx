@@ -54,6 +54,7 @@ import {
   readTabGmTourProgress,
   markTabGmTourStepVisited,
   buildSelfServeTrialRegisterHref,
+  releaseDemoKioskAndDeviceLocks,
 } from '../../../lib/commander/clubJaqkDemoProspect';
 
 export {
@@ -390,7 +391,11 @@ export default function ClubJaqkDemoSandboxBar() {
   }, []);
 
   const syncVisibility = useCallback(() => {
-    setVisible(evaluateDemoBarVisibility(router.pathname));
+    const isDemoVisible = evaluateDemoBarVisibility(router.pathname);
+    if (isDemoVisible && typeof window !== 'undefined') {
+      releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
+    }
+    setVisible(isDemoVisible);
     setProspectCtx(readTabProspectContext());
     setGmTourProgress(readTabGmTourProgress());
   }, [router.pathname]);

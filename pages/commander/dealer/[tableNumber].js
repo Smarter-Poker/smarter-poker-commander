@@ -817,7 +817,20 @@ export default function DealerTablet() {
       .catch(() => {});
     if (typeof window !== 'undefined') {
       try {
-        window.localStorage.removeItem('commander_staff');
+        let keepDemoStaff = false;
+        try {
+          const rawStaff = window.localStorage.getItem('commander_staff');
+          const parsedStaff = rawStaff ? JSON.parse(rawStaff) : null;
+          keepDemoStaff = Boolean(
+            parsedStaff
+            && Number(parsedStaff.venue_id) === 1996
+            && parsedStaff.is_demo === true
+            && String(parsedStaff.email || '').toLowerCase() !== 'daniel@bekavactrading.com'
+          );
+        } catch { keepDemoStaff = false; }
+        if (!keepDemoStaff) {
+          window.localStorage.removeItem('commander_staff');
+        }
         window.localStorage.removeItem('commander_staff_override');
         window.localStorage.removeItem('commander_device_token');
         window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
@@ -3056,7 +3069,17 @@ export default function DealerTablet() {
     if (typeof window === 'undefined') return;
     try {
       if (window.sessionStorage.getItem('commander_kiosk_pin_handoff') === '1') {
-        window.localStorage.removeItem('commander_staff');
+        const rawStaff = window.localStorage.getItem('commander_staff');
+        const parsedStaff = rawStaff ? JSON.parse(rawStaff) : null;
+        const keepDemoStaff = Boolean(
+          parsedStaff
+          && Number(parsedStaff.venue_id) === 1996
+          && parsedStaff.is_demo === true
+          && String(parsedStaff.email || '').toLowerCase() !== 'daniel@bekavactrading.com'
+        );
+        if (!keepDemoStaff) {
+          window.localStorage.removeItem('commander_staff');
+        }
         window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
       }
     } catch { /* ignore unavailable storage */ }

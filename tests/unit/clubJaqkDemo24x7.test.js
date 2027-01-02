@@ -54,7 +54,11 @@ import {
   purgeSyntheticClubJaqkRecords,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
+  distributeExactTournamentStacks,
+  JAQK_SECONDARY_TOURNAMENT_NAME,
 } from '../../src/lib/commander/clubJaqkDemo24x7';
+import { isPublicTournamentRow, isClubJaqkSampleVenueId } from '../../src/lib/commander/publicVisibility';
+import { isTableSeatPaid } from '../../src/lib/commander/tournamentEntryPaid';
 import {
   extractProspectContextFromQuery as extractProspectFromClientModule,
   JAQK_GM_TOUR_STEPS as gmTourStepsFromClientModule,
@@ -210,6 +214,10 @@ beforeAll(async () => {
   routes.createSubscription = (await import('../../pages/api/create-subscription')).default;
   routes.staffById = (await import('../../pages/api/staff/[id]')).default;
   routes.settings = (await import('../../pages/api/settings')).default;
+  routes.tablesIndex = (await import('../../pages/api/tables/index')).default;
+  routes.tournamentsIndex = (await import('../../pages/api/tournaments/index')).default;
+  routes.liveClock = (await import('../../pages/api/displays/live-clock')).default;
+  routes.tournamentLifecycleCron = (await import('../../pages/api/cron/tournament-lifecycle')).default;
   routes.twilioLocal = await import('../../src/lib/commander/twilio');
   routes.twilioVendor = await import('@smarter-poker/commander-shared/lib/commander/twilio');
 }, 120_000);
@@ -452,9 +460,14 @@ describe('3. ensureClubJaqkDemoAccount & 24/7 Autonomous Floor Heartbeat', () =>
     const activeWl = harness.db.tables.commander_waitlist.filter((w) => ['waiting', 'called'].includes(w.status));
     expect(activeWl.every((w) => isClubJaqkDemoPhone(w.player_phone))).toBe(true);
 
-    // 3 tournament tables (15, 16, 17) are in_use with mode = 'tournament'
+    // 5 tournament tables (15, 16, 17 for NLH Deepstack + 18, 19 for PLO Bounty) are in_use with mode = 'tournament'
     const tourneyTables = harness.db.tables.commander_tables.filter((t) => t.mode === 'tournament' && t.status === 'in_use');
-    expect(tourneyTables).toHaveLength(3);
+    expect(tourneyTables).toHaveLength(5);
+    expect(hb1.runningTournamentsCount).toBe(2);
+    expect(hb1.secondaryLiveTournament?.name).toBe(JAQK_SECONDARY_TOURNAMENT_NAME);
+    expect(hb1.seatedCashPlayersCount).toBeGreaterThanOrEqual(42);
+    expect(hb1.seatedTournamentPlayersCount).toBeGreaterThanOrEqual(30);
+    expect(hb1.playersInRoomCount).toBe(hb1.seatedCashPlayersCount + hb1.seatedTournamentPlayersCount);
 
     // Advance 32 minutes -> dealer rotates (30m bucket) & live tournament advances from Level 3 to Level 5!
     const dealerBefore = harness.db.tables.commander_games.find((g) => g.status === 'running').dealer_staff_id;
@@ -2976,5 +2989,347 @@ describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 
       'book_setup_call',
       'request_whisper_callback',
     ]);
+  });
+
+  it('guarantees Players In Room, Running Tournaments, Seated Cash & Tournament Players, Sessions, Cage & Public Venue-1996 Visibility are NEVER empty 24/7', async () => {
+    // Start with a degraded/stale room: room_open=false, owner PII in settings, duplicate cash games, zero seats/sessions/entries
+    harness.db.tables.commander_venue_settings = [
+      {
+        venue_id: JAQK_VENUE_ID,
+        room_open: false,
+        show_player_names_on_display: false,
+        desk_customization: {
+          tickerMessage: 'Live Waitlist - Test Message',
+          dismissed_floor_alerts_updated_by: 'DAN BEKAVAC',
+          tc_config: {
+            room_status: 'closed',
+            last_open_day: {
+              business_date: '2026-12-22',
+              opened_at: '2026-12-22T16:33:39.038Z',
+              opened_by_name: 'DAN BEKAVAC',
+              opening_bank: 1000,
+            },
+            fleet_power_mode: { mode: 'dim', updated_by: 'DAN BEKAVAC' },
+          },
+        },
+      },
+    ];
+    // Duplicate running games on Table 1 that must be deduplicated
+    harness.db.tables.commander_games.push(
+      { id: 'dup-g1', venue_id: JAQK_VENUE_ID, table_id: 'tbl-1', game_type: 'nlh', stakes: '1/2', status: 'running', current_players: 8 },
+      { id: 'dup-g2', venue_id: JAQK_VENUE_ID, table_id: 'tbl-1', game_type: 'nlh', stakes: '1/2', status: 'running', current_players: 9 },
+    );
+
+    const now = new Date('2027-01-01T22:30:00.000Z');
+    const ensured = await ensureClubJaqkDemoAccount(harness.client());
+    const hb = await runClubJaqk24x7FloorHeartbeat(harness.client(), { now });
+
+    // 1. Exact stack conservation math
+    const distributed = distributeExactTournamentStacks(900000, 24, 0);
+    expect(distributed).toHaveLength(24);
+    expect(distributed.reduce((s, v) => s + v, 0)).toBe(900000);
+
+    // 2. Room Open & zero real owner PII / "Test Message" in venue settings
+    const settingsRow = harness.db.tables.commander_venue_settings[0];
+    expect(settingsRow.room_open).toBe(true);
+    expect(settingsRow.show_player_names_on_display).toBe(true);
+    expect(settingsRow.desk_customization.tc_config.room_status).toBe('open');
+    expect(JSON.stringify(settingsRow)).not.toContain('BEKAVAC');
+    expect(settingsRow.desk_customization.tickerMessage).not.toMatch(/\btest\b/i);
+
+    // 3. Deduplicated 6 running cash games + non-empty physical seats, active sessions, game seats, player sessions & rotations
+    const runningGames = harness.db.tables.commander_games.filter((g) => g.status === 'running');
+    expect(runningGames).toHaveLength(6);
+
+    const occupiedCashSeats = (harness.db.tables.commander_table_seats || []).filter((s) => s.status === 'occupied');
+    expect(occupiedCashSeats.length).toBeGreaterThanOrEqual(42);
+    expect(occupiedCashSeats.every((s) => !isSyntheticCommanderPersonName(s.player_name) && s.current_chips >= 100)).toBe(true);
+
+    const activeTableSessions = (harness.db.tables.commander_table_sessions || []).filter((s) => s.status === 'active');
+    expect(activeTableSessions.length).toBe(occupiedCashSeats.length);
+    const uniqueSeatKeys = new Set(activeTableSessions.map((s) => `${s.table_number}:${s.seat_number}`));
+    const uniqueMemberIds = new Set(activeTableSessions.map((s) => s.member_id));
+    expect(uniqueSeatKeys.size).toBe(activeTableSessions.length);
+    expect(uniqueMemberIds.size).toBe(activeTableSessions.length);
+
+    const activePlayerSessions = (harness.db.tables.commander_player_sessions || []).filter((s) => s.status === 'active');
+    expect(activePlayerSessions.length).toBeGreaterThanOrEqual(36);
+
+    const openRotations = (harness.db.tables.commander_dealer_rotations || []).filter((r) => r.ended_at == null);
+    expect(openRotations.length).toBe(11); // 6 cash + 5 tournament tables
+
+    // 4. Dual running tournaments + registration + completed today, ALL with real commander_tournament_entries
+    const allEntries = harness.db.tables.commander_tournament_entries || [];
+    const primaryEntries = allEntries.filter((e) => e.tournament_id === hb.liveTournament.id);
+    const primaryActive = primaryEntries.filter((e) => e.status === 'active');
+    expect(primaryEntries).toHaveLength(36);
+    expect(primaryActive).toHaveLength(24);
+    expect(primaryActive.reduce((s, e) => s + e.current_chips, 0)).toBe(36 * 25000);
+    const primaryTourneyRow = harness.db.tables.commander_tournaments.find((t) => t.id === hb.liveTournament.id);
+    expect(primaryTourneyRow.settings?.clock_state?.isRunning).toBe(true);
+    expect(primaryActive.every((e) => isTableSeatPaid(e, primaryTourneyRow) && !isSyntheticCommanderPersonName(e.player_name))).toBe(true);
+
+    const secondaryEntries = allEntries.filter((e) => e.tournament_id === hb.secondaryLiveTournament.id);
+    const secondaryActive = secondaryEntries.filter((e) => e.status === 'active');
+    expect(secondaryEntries).toHaveLength(24);
+    expect(secondaryActive).toHaveLength(14);
+    expect(secondaryActive.reduce((s, e) => s + e.current_chips, 0)).toBe(24 * 20000);
+
+    const regEntries = allEntries.filter((e) => e.tournament_id === hb.registeringTournament.id && e.status === 'registered');
+    expect(regEntries).toHaveLength(22);
+
+    const compEntries = allEntries.filter((e) => e.tournament_id === hb.completedTournament.id);
+    expect(compEntries.filter((e) => e.status === 'winner')).toHaveLength(1);
+    expect(compEntries.filter((e) => e.payout_status === 'paid')).toHaveLength(5);
+
+    // 5. Daily cage transactions populated with zero synthetic names
+    const cageTx = harness.db.tables.commander_cash_transactions || [];
+    expect(cageTx.length).toBe(12);
+    expect(cageTx.every((tx) => !isSyntheticCommanderPersonName(tx.player_name))).toBe(true);
+
+    // 6. GET /api/tables?venue_id=1996 returns BOTH cash & tournament seated players (> 75 Players In Room!)
+    const demoSession = signStaffSession({
+      id: ensured.staff.id,
+      user_id: DEMO_USER.id,
+      venue_id: JAQK_VENUE_ID,
+      role: 'manager',
+      email: JAQK_DEMO_EMAIL,
+      display_name: JAQK_DEMO_DISPLAY_NAME,
+      is_demo: true,
+    });
+    const staffHeaders = { 'x-staff-session': JSON.stringify(demoSession) };
+    const tablesRes = await call(routes.tablesIndex, {
+      method: 'GET',
+      query: { venue_id: String(JAQK_VENUE_ID) },
+      headers: staffHeaders,
+    });
+    expect(tablesRes.statusCode).toBe(200);
+    const apiTables = tablesRes.body.data.tables;
+    const totalPlayersInRoom = apiTables.reduce((sum, t) => sum + (t.seated_count || (t.seats || []).length), 0);
+    expect(totalPlayersInRoom).toBe(occupiedCashSeats.length + 24 + 14);
+    const tourneyTable15 = apiTables.find((t) => Number(t.table_number) === 15);
+    expect(tourneyTable15.seats.length).toBe(8);
+    expect(tourneyTable15.seats[0].is_tournament).toBe(true);
+
+    // 7. Venue-scoped unauthenticated Kiosk / Lobby / Wall TV reads return venue 1996 tournaments,
+    //    while cross-venue Smarter.Poker player directory STILL excludes broadcast_to_smarter=false!
+    expect(isClubJaqkSampleVenueId(1996)).toBe(true);
+    expect(isClubJaqkSampleVenueId(1828)).toBe(false);
+    expect(isPublicTournamentRow(primaryTourneyRow)).toBe(false);
+    expect(isPublicTournamentRow(primaryTourneyRow, { allowClubJaqkSampleVenue: true })).toBe(true);
+
+    // Attach PostgREST joined marker for memoryDb (which does not execute FK !inner joins)
+    for (const t of harness.db.tables.commander_tournaments) {
+      t['poker_venues.is_active'] = true;
+      t.poker_venues = { id: t.venue_id, name: 'Club JAQK', is_active: true, is_suppressed: false, canonical_venue_id: null };
+    }
+    harness.db.tables.commander_tournaments.push({
+      id: 'real-venue-1828-open',
+      venue_id: 1828,
+      name: 'Austin Card House Daily $3K GTD',
+      tournament_type: 'freezeout',
+      status: 'registration',
+      buyin_amount: 120,
+      starting_chips: 20000,
+      scheduled_start: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
+      broadcast_to_smarter: true,
+      settings: {},
+      'poker_venues.is_active': true,
+      poker_venues: { id: 1828, name: 'Austin Card House', is_active: true, is_suppressed: false, canonical_venue_id: null },
+    });
+
+    const publicVenueTourneys = await call(routes.tournamentsIndex, {
+      method: 'GET',
+      query: { venue_id: String(JAQK_VENUE_ID) },
+    });
+    expect(publicVenueTourneys.statusCode).toBe(200);
+    const activePublicVenueTourneys = publicVenueTourneys.body.data.tournaments.filter((t) =>
+      ['running', 'registration'].includes(t.status),
+    );
+    expect(activePublicVenueTourneys.length).toBe(3);
+
+    const crossVenueTourneys = await call(routes.tournamentsIndex, {
+      method: 'GET',
+      query: {},
+    });
+    expect(crossVenueTourneys.statusCode).toBe(200);
+    expect(crossVenueTourneys.body.data.tournaments.filter((t) => Number(t.venue_id) === JAQK_VENUE_ID)).toHaveLength(0);
+    expect(crossVenueTourneys.body.data.tournaments.some((t) => t.id === 'real-venue-1828-open')).toBe(true);
+
+    const liveClockRes = await call(routes.liveClock, {
+      method: 'GET',
+      query: { venue_id: String(JAQK_VENUE_ID) },
+    });
+    expect(liveClockRes.statusCode).toBe(200);
+    expect(liveClockRes.body.data.active_tournament).toBeTruthy();
+    expect(liveClockRes.body.data.active_tournament.status).toBe('running');
+
+    // 8. 15-minute Vercel cron (/api/cron/tournament-lifecycle) runs Club JAQK 24/7 heartbeat
+    const prevCronSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = 'test-jaqk-cron-token';
+    try {
+      const cronRes = await call(routes.tournamentLifecycleCron, {
+        method: 'GET',
+        headers: { authorization: 'Bearer test-jaqk-cron-token' },
+      });
+      expect(cronRes.statusCode).toBe(200);
+      expect(cronRes.body.data.jaqk_demo_heartbeat).toMatchObject({
+        ok: true,
+        running_cash_games: 6,
+        running_tournaments: 2,
+      });
+      expect(cronRes.body.data.jaqk_demo_heartbeat.players_in_room).toBeGreaterThanOrEqual(72);
+    } finally {
+      if (prevCronSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prevCronSecret;
+    }
+
+    // 9. Manual /commander/login hydration contract for demo@clubjaqk.com
+    const loginSrc = read('pages/commander/login.js');
+    expect(loginSrc).toContain("localStorage.setItem('commander_demo_mode', 'jaqk')");
+    expect(loginSrc).toContain("localStorage.setItem('commander_active_venue_id', '1996')");
+    expect(loginSrc).toContain("fetch('/api/commander/demo/jaqk-launch'");
+    expect(loginSrc).toContain('pulseOnly: true');
+  });
+
+  it('keeps Club JAQK demo users logged in across Kiosk, Table Tablets, Cashier, Settings, concurrent Sign Outs, and leftover kiosk locks while preserving real owner/club security', async () => {
+    const {
+      isClubJaqkDemoBrowserSession,
+      releaseKioskConfinementOnSignIn,
+      releaseDemoKioskAndDeviceLocks,
+    } = await import('../../src/lib/commander/clubJaqkDemoProspect');
+    const { isStaffSessionHealthy } = await import('../../src/lib/commander/staffSession');
+
+    const makeStorage = (entries = []) => {
+      const map = new Map(entries);
+      return {
+        map,
+        get length() {
+          return map.size;
+        },
+        key: (idx) => Array.from(map.keys())[idx] ?? null,
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => map.set(k, String(v)),
+        removeItem: (k) => map.delete(k),
+      };
+    };
+
+    // 1. isClubJaqkDemoBrowserSession strictly isolates venue 1996 demo vs real owner & real clubs
+    const demoStore = makeStorage([
+      ['commander_staff', JSON.stringify({ venue_id: 1996, role: 'manager', email: 'demo@clubjaqk.com', is_demo: true })],
+      ['commander_kiosk_locked', '1'],
+      ['commander_kiosk_device_token', 'kiosk-1996-tok'],
+      ['commander_device_credentials', JSON.stringify({ '1996:room': { token: 't1' }, '42:room': { token: 't2' } })],
+      ['commander_device_credential:1996:17', 'legacy-revoked'],
+    ]);
+    const demoSessionStore = makeStorage([['commander_kiosk_pin_handoff', '1']]);
+    expect(isClubJaqkDemoBrowserSession(demoStore)).toBe(true);
+
+    const realOwnerStore = makeStorage([
+      ['commander_staff', JSON.stringify({ venue_id: 1996, role: 'owner', email: 'daniel@bekavactrading.com' })],
+      ['commander_demo_mode', 'jaqk'],
+    ]);
+    expect(isClubJaqkDemoBrowserSession(realOwnerStore)).toBe(false);
+
+    const otherVenueStore = makeStorage([
+      ['commander_staff', JSON.stringify({ venue_id: 1828, role: 'manager', email: 'demo@clubjaqk.com', is_demo: true })],
+    ]);
+    expect(isClubJaqkDemoBrowserSession(otherVenueStore)).toBe(false);
+
+    // 2. releaseDemoKioskAndDeviceLocks clears 1996 kiosk/device locks while preserving other venues
+    releaseDemoKioskAndDeviceLocks(demoStore, demoSessionStore);
+    expect(demoStore.getItem('commander_kiosk_locked')).toBeNull();
+    expect(demoStore.getItem('commander_kiosk_device_token')).toBeNull();
+    expect(demoStore.getItem('commander_device_credential:1996:17')).toBeNull();
+    expect(demoSessionStore.getItem('commander_kiosk_pin_handoff')).toBeNull();
+    expect(JSON.parse(demoStore.getItem('commander_device_credentials'))).toEqual({
+      '42:room': { token: 't2' },
+    });
+
+    const poisonedSignInStore = makeStorage([
+      ['commander_kiosk_locked', '1'],
+      ['commander_kiosk_device_token', 'stale-kiosk-tok'],
+    ]);
+    releaseKioskConfinementOnSignIn(poisonedSignInStore, demoSessionStore);
+    expect(poisonedSignInStore.getItem('commander_kiosk_locked')).toBeNull();
+    expect(poisonedSignInStore.getItem('commander_kiosk_device_token')).toBeNull();
+
+    // 3. check-subscription returns security_gate_enabled: false and sid/id-free 24h staff_session for demo@clubjaqk.com ONLY
+    const subRes = await call(routes.checkSubscription, {
+      method: 'POST',
+      headers: { authorization: 'Bearer demo-token' },
+      body: { preferred_venue_id: 1996 },
+    });
+    expect(subRes.statusCode).toBe(200);
+    expect(subRes.body.security_gate_enabled).toBe(false);
+    expect(subRes.body.staff_session.sid).toBeUndefined();
+    expect(subRes.body.staff_session.id).toBeUndefined();
+    expect(subRes.body.staff_session.user_id).toBe(DEMO_USER.id);
+    expect(subRes.body.staff_session.is_demo).toBe(true);
+    expect(isStaffSessionHealthy(subRes.body.staff_session)).toBe(true);
+    // Expired >24h demo session is accurately detected as unhealthy (was previously masked by PIN `id`)
+    expect(
+      isStaffSessionHealthy({
+        ...subRes.body.staff_session,
+        session_ts: Date.now() - 25 * 3600 * 1000,
+      }),
+    ).toBe(false);
+
+    // 4. jaqk-launch pulseOnly: true pulses floor + mints PIN cookie WITHOUT calling signInWithPassword
+    let signInCalls = 0;
+    mockSignInResult = () => {
+      signInCalls += 1;
+      return {
+        data: { session: { access_token: 'a', refresh_token: 'r', user: DEMO_USER }, user: DEMO_USER },
+        error: null,
+      };
+    };
+    const pulseRes = await call(routes.jaqkLaunch, {
+      method: 'POST',
+      body: { surface: '/commander/dashboard', pulseOnly: true },
+    });
+    expect(pulseRes.statusCode).toBe(200);
+    expect(pulseRes.body).toMatchObject({ ok: true, pulseOnly: true });
+    expect(signInCalls).toBe(0);
+    expect(String(pulseRes.getHeader('set-cookie') || '')).toContain('commander_admin_session=');
+
+    // 5. ensureClubJaqkOpenBusinessDay clears stale revoked_device_ids on venue 1996
+    harness.db.tables.commander_venue_settings = [
+      {
+        venue_id: JAQK_VENUE_ID,
+        room_open: true,
+        show_player_names_on_display: true,
+        desk_customization: {
+          tickerMessage: 'Club JAQK 24/7 Live Poker Room',
+          tc_config: {
+            room_status: 'open',
+            revoked_device_ids: { 'tablet-1996-table-17': '2026-12-22T20:20:26.860Z' },
+          },
+        },
+      },
+    ];
+    await runClubJaqk24x7FloorHeartbeat(harness.client());
+    const cleanedSettings = harness.db.tables.commander_venue_settings.find((s) => Number(s.venue_id) === JAQK_VENUE_ID);
+    expect(cleanedSettings.desk_customization.tc_config.revoked_device_ids).toEqual({});
+
+    // 6. Source contracts across Kiosk, Table Tablets, Demo, Login, SSO, Dashboard & SandboxBar
+    const kioskSrc = read('pages/commander/kiosk.js');
+    expect(kioskSrc).toContain('isClubJaqkDemoBrowserSession(window.localStorage)');
+    expect(kioskSrc).toContain('releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage)');
+
+    for (const relPath of [
+      'pages/commander/dealer/[tableNumber].js',
+      'pages/commander/tablet/[tableNumber].js',
+      'pages/commander/player/[tableNumber].js',
+    ]) {
+      const deviceSrc = read(relPath);
+      expect(deviceSrc).toContain('keepDemoStaff');
+    }
+
+    expect(read('pages/commander/demo.js')).toContain('releaseDemoKioskAndDeviceLocks');
+    expect(read('pages/commander/login.js')).toContain("removeItem('commander_kiosk_locked')");
+    expect(read('pages/auth/sso.js')).toContain("removeItem('commander_kiosk_locked')");
+    expect(read('pages/commander/dashboard.js')).toContain('isHealthyJaqkDemoStaff');
+    expect(read('src/components/commander/demo/ClubJaqkDemoSandboxBar.jsx')).toContain('releaseDemoKioskAndDeviceLocks');
   });
 });

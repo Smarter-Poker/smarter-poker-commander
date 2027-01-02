@@ -89,6 +89,13 @@ export default function SSOPage() {
     }
 
     async function finish(user, accessToken) {
+      // Release any leftover walk-up kiosk confinement flag when completing SSO sign-in.
+      try {
+        localStorage.removeItem('commander_kiosk_locked');
+        localStorage.removeItem('commander_kiosk_device_token');
+        localStorage.removeItem('commander_kiosk_venue');
+        sessionStorage.removeItem('commander_kiosk_pin_handoff');
+      } catch { /* ignore restricted storage */ }
       // H-02: Shared-terminal operator hygiene (parity with pages/commander/login.js).
       // Wipe any prior operator's cached cage/player/EIN/IndexedDB/SW state before switching sessions.
       try {
