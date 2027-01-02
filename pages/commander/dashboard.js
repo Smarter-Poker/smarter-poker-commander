@@ -372,7 +372,7 @@ export default function CommanderDashboard() {
             const { data: { session: refreshed } } = await supabase.auth.refreshSession();
             if (!refreshed && !controller.signal.aborted) {
               if (isHealthyJaqkDemoStaff) {
-                fetch('/api/commander/demo/jaqk-launch', {
+                commanderFetch('/api/commander/demo/jaqk-launch', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   credentials: 'include',
