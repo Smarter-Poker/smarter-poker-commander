@@ -23,6 +23,7 @@
 
 import { JAQK_INK } from './jaqkReceiptInk';
 import { solidReceiptLogo } from './receiptInk';
+import { isClubJaqkDemoBrowserSession } from './clubJaqkDemoSession';
 import { capitalizeReceiptLine, capitalizeReceiptText, isLiteralReceiptValue } from './receiptText';
 import { receiptArtwork, configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { PREPARED_PRINT_COPY } from './printDeliveryReview';
@@ -2777,6 +2778,9 @@ export async function autoPrintReceipt({
 } = {}) {
   // Practice: the sale goes on as if it printed, and the practice bar says it did not.
   if (typeof window !== 'undefined' && window.__cashierPractice) return { ...window.__cashierPractice.printOff(), error: '', printed: true, method: 'practice' };
+  if (typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    return { error: '', printed: true, method: 'virtual-preview' };
+  }
   const rawList = Array.isArray(thermalReceipts)
     ? thermalReceipts.filter(Boolean)
     : (thermalReceipts ? [thermalReceipts] : []);

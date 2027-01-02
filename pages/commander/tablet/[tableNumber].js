@@ -63,6 +63,21 @@ import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/tabletCredentialClient';
 import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+
+function isJaqkDemoTabletSession() {
+    if (typeof window === 'undefined') return false;
+    try {
+        const raw = getStaffSession();
+        if (!raw) return false;
+        const staff = JSON.parse(raw);
+        if (!staff || Number(staff.venue_id) !== 1996) return false;
+        const email = String(staff.email || '').toLowerCase();
+        if (email === 'daniel@bekavactrading.com') return false;
+        return Boolean(staff.is_demo === true || email === 'demo@clubjaqk.com' || window.localStorage?.getItem('commander_demo_mode') === 'jaqk');
+    } catch {
+        return false;
+    }
+}
 import {
     useTabletBatteryTelemetry,
     useTabletPingAlert,
@@ -1089,9 +1104,10 @@ export default function TabletDisplay() {
     /* ─── Data Fetching (plain fetch w/ AbortController - never commanderFetch!) ─── */
     const fetchData = useCallback(async (signal) => {
         if (!router.isReady || !tableNumber) return;
-        const vidParam = venue || fallbackVenueId || '';
+        const demoStaffActive = isJaqkDemoTabletSession();
+        const vidParam = venue || fallbackVenueId || (demoStaffActive ? '1996' : '');
         const credentialVenue = vidParam || venueIdRef.current || '';
-        if (!preview && isRevokedRef.current && !getDeviceCredential(credentialVenue, tableNumber)) {
+        if (!preview && !demoStaffActive && isRevokedRef.current && !getDeviceCredential(credentialVenue, tableNumber)) {
             setLoading(false);
             return;
         }
@@ -1105,7 +1121,7 @@ export default function TabletDisplay() {
             let res;
             let sentStoredCredential = false;
             let revocationTriggered = false;
-            if (preview) {
+            if (preview || demoStaffActive) {
                 res = await fetch(baseUrl, { ...fetchOpts, headers: buildTabletAuthHeaders() });
             } else {
                 sentStoredCredential = Boolean(getDeviceCredential(credentialVenue, tableNumber));
@@ -1223,7 +1239,7 @@ export default function TabletDisplay() {
     // for this room (opened from Table Tablets, or a signed-in floor device).
     // Never override an explicit `?pair=` redemption flow (valid or failed).
     useEffect(() => {
-        if (preview || !router.isReady || !tableNumber || !venueId || rawPairCode || pairAttemptedRef.current) return undefined;
+        if (preview || isJaqkDemoTabletSession() || !router.isReady || !tableNumber || !venueId || rawPairCode || pairAttemptedRef.current) return undefined;
         if (getDeviceCredential(venueId, tableNumber)) return undefined;
         const staffSess = getStaffSession();
         if (!staffSess) return undefined;
@@ -1351,7 +1367,7 @@ export default function TabletDisplay() {
                     if (disposed) return;
                     const evt = String(payload?.event_type || payload?.reason || '');
                     if (evt === 'device_revoked') {
-                        if (preview) return;
+                        if (preview || isJaqkDemoTabletSession()) return;
                         const localDeviceId = extractLocalDeviceId(getDeviceCredential(venueId, tableNumber));
                         if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
                         wipeLocalTabletStateRef.current?.({

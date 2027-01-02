@@ -55,6 +55,7 @@ import {
 } from '../../src/lib/commander/closeDayExecutiveBriefing';
 import { dispatchPartnerWebhook } from '../../src/lib/commander/partnerWebhookDispatch';
 import { readAllPages, sortRows } from '../../src/lib/commander/pagedRead';
+import { isClubJaqkDemoStaff } from '../../src/lib/commander/clubJaqkDemo24x7';
 
 function pagedQuery(buildQuery, opts) {
   return readAllPages(buildQuery, opts).then(
@@ -572,6 +573,23 @@ async function forceCloseRoom(req, res, staff) {
   }
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
+  if (isClubJaqkDemoStaff(staff)) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        dry_run: true,
+        sample_mode: true,
+        room_open: true,
+        games_closed: 0,
+        tables_released: 0,
+        sessions_ended: 0,
+        waitlist_cleared: 0,
+        staff_clocked_out: 0,
+        message: 'Sample Dry-Run Readiness Verified (24/7 Live Sample Floor Remains Open)',
+      },
+    });
+  }
+
   const supabase = getSupabase();
   const now = new Date();
   const nowIso = now.toISOString();
@@ -992,6 +1010,18 @@ async function clockOutRemainingStaff(req, res, staff) {
   }
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
+  if (isClubJaqkDemoStaff(staff)) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        dry_run: true,
+        sample_mode: true,
+        staff_clocked_out: 0,
+        message: 'Sample Dry-Run: Active 24/7 Sample Shift Preserved',
+      },
+    });
+  }
+
   try {
     const staffClockedOut = await performClockOutAll(getSupabase(), venueId, new Date());
     await logAudit({
@@ -1177,6 +1207,7 @@ async function closeDay(req, res, staff) {
   try {
     const supabase = getSupabase();
     const staffId = (staff && typeof staff === 'object' && staff.id) ? staff.id : null;
+    const isDemoDryRun = isClubJaqkDemoStaff(staff);
 
     // The close belongs to the venue's business day, not the UTC date.
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
@@ -1214,7 +1245,7 @@ async function closeDay(req, res, staff) {
     const existingToday = lockState.locked ? lockState.closeRow : null;
 
     // Historical / backdated closed periods are strictly immutable — never overwrite.
-    if (existingToday && targetCloseDate !== todayDateKey) {
+    if (!isDemoDryRun && existingToday && targetCloseDate !== todayDateKey) {
       return res.status(409).json({
         success: false,
         error: {
@@ -1264,7 +1295,7 @@ async function closeDay(req, res, staff) {
       verifiedCloserName = pinStaff.display_name || verifiedCloserName;
     }
 
-    if (existingToday && !override_owner_pin) {
+    if (!isDemoDryRun && existingToday && !override_owner_pin) {
       return res.status(409).json({
         success: false,
         error: {
@@ -1277,7 +1308,7 @@ async function closeDay(req, res, staff) {
       });
     }
 
-    if (existingToday && verifiedCloserRole !== 'owner' && staff.role !== 'owner') {
+    if (!isDemoDryRun && existingToday && verifiedCloserRole !== 'owner' && staff.role !== 'owner') {
       return res.status(409).json({
         success: false,
         error: {
@@ -1293,7 +1324,7 @@ async function closeDay(req, res, staff) {
     // route now does too (src/lib/commander/roomClear.js). A read that fails
     // refuses the close rather than assuming the room is empty.
     // Historical closes (targetCloseDate < todayDateKey) must NOT check today's live room blockers.
-    if (!isHistoricalClose) {
+    if (!isHistoricalClose && !isDemoDryRun) {
       const room = await readRoomBlockers(supabase, venueId);
       if (room.error) {
         console.warn('[close-day] room state read failed:', room.error?.message || room.error);
@@ -1351,7 +1382,7 @@ async function closeDay(req, res, staff) {
       ? counted_cash
       : (actual_cash_count !== undefined && actual_cash_count !== null && actual_cash_count !== ''
         ? actual_cash_count
-        : null);
+        : (isDemoDryRun ? dayMoney.cage.expected_cash_drawer : null));
 
     const expectedPreview = computeCageReconciliation({
       startingBank: effectiveStartingBank,
@@ -1361,7 +1392,9 @@ async function closeDay(req, res, staff) {
       varianceThreshold: serverVarianceThreshold,
     });
 
-    const trimmedVarianceReason = typeof variance_reason === 'string' ? variance_reason.trim() : '';
+    const trimmedVarianceReason = typeof variance_reason === 'string' && variance_reason.trim()
+      ? variance_reason.trim()
+      : (isDemoDryRun ? 'Sample Sandbox Dry-Run Variance Preview' : '');
     let serverReconciliation = null;
 
     if (rawCountedCash === null) {
@@ -1515,6 +1548,55 @@ async function closeDay(req, res, staff) {
       shift_notes: shift_notes || null,
       totals: mergedTotals,
     };
+
+    if (isDemoDryRun) {
+      const [{ balancedJournalPreview, executiveBriefing }, auditChainAnchor] = await Promise.all([
+        computeCloseDayBriefingAndJournal(supabase, {
+          venueId,
+          targetCloseDate,
+          closedByName: verifiedCloserName,
+          mergedTotals,
+          dayMoney,
+          logToSystemFeed: false,
+          staffId,
+        }),
+        computeBusinessDayAuditChainAnchor(supabase, {
+          venueId,
+          targetCloseDate,
+          timeZone,
+          rolloverHour,
+          runNightlyAnchorRpc: false,
+        }),
+      ]);
+      return res.status(200).json({
+        success: true,
+        data: {
+          dry_run: true,
+          sample_mode: true,
+          message: 'Sample Dry-Run Z-Report Generated (24/7 Live Sample Floor Remains Open)',
+          close: {
+            id: `jaqk-dry-run-${targetCloseDate}`,
+            venue_id: venueId,
+            close_date: targetCloseDate,
+            closed_by: verifiedCloserId,
+            closed_by_name: verifiedCloserName,
+            report_snapshot: { ...mergedSnapshot, dry_run: true, period_locked: false },
+            shift_notes: shift_notes || 'Sample Dry-Run Z-Report (24/7 Live Sample Floor Remains Open)',
+            totals: { ...mergedTotals, period_locked: false },
+            dry_run: true,
+            created_at: new Date().toISOString(),
+          },
+          reconciliation: serverReconciliation,
+          freeroll_reconciliation: freerollReconciliation,
+          executive_briefing: executiveBriefing,
+          balanced_journal_preview: balancedJournalPreview,
+          audit_chain_anchor: auditChainAnchor,
+          period_locked: false,
+          room_open: true,
+          historical_close: false,
+        },
+      });
+    }
 
     let close = null;
     if (existingToday && lockState.closeId) {

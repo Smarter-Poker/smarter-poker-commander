@@ -47,6 +47,7 @@ import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabl
 import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
 import { useIdlePrivacyClear } from '../../../src/lib/commander/useIdlePrivacyClear';
+import { isClubJaqkDemoBrowserSession, releaseDemoKioskAndDeviceLocks } from '../../../src/lib/commander/clubJaqkDemoSession';
 
 const PlayerTableLeaguesDrawer = dynamic(
   () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
@@ -404,8 +405,12 @@ function PlayerTable() {
   const fetchDataRef = useRef(null);
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
-    const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || '';
-    if (isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) {
+    const isDemoSession = isClubJaqkDemoBrowserSession();
+    if (isDemoSession && typeof window !== 'undefined') {
+      releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
+    }
+    const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || (isDemoSession ? '1996' : '');
+    if (!isDemoSession && isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) {
       setLoading(false);
       return;
     }
@@ -420,14 +425,18 @@ function PlayerTable() {
       const baseUrl = `/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`;
       const liveTelemetry = telemetryRef.current;
       const url = liveTelemetry ? appendTelemetryQueryParams(baseUrl, liveTelemetry) : baseUrl;
-      const telemetryHeaders = liveTelemetry ? buildTelemetryHeaders(liveTelemetry) : {};
+      const demoStaffHdr = isDemoSession ? getStaffSession() : '';
+      const telemetryHeaders = {
+        ...(liveTelemetry ? buildTelemetryHeaders(liveTelemetry) : {}),
+        ...(demoStaffHdr ? { 'x-staff-session': demoStaffHdr } : {}),
+      };
       // A paired tablet proves its room and table with its device credential;
       // an unpaired one gets the minimized view.
       const guardedFetch = createGuardedTabletFetch({
         venueId: vid,
         tableNumber,
         onRevoked: (_status, revJson) => {
-          if (!currentEpoch(epoch)) return;
+          if (!currentEpoch(epoch) || isDemoSession) return;
           wipeLocalPlayerStateRef.current?.({
             reason: extractErr(revJson, 'Tablet Unpaired - Scan Or Enter Manager PIN'),
           });
@@ -569,7 +578,7 @@ function PlayerTable() {
   // Pair this tablet silently when the browser already holds a staff session for this room.
   // Never override an explicit `?pair=` redemption flow (valid or failed).
   useEffect(() => {
-    if (!router.isReady || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
+    if (!router.isReady || isClubJaqkDemoBrowserSession() || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
     if (isRevokedRef.current || getDeviceCredential(effectiveVenueId, tableNumber)) return undefined;
     const epoch = pairingEpoch.current;
     const staffSess = getStaffSession();
@@ -743,6 +752,7 @@ function PlayerTable() {
                 if (disposed) return;
                 const evt = String(payload?.event_type || payload?.reason || '');
                 if (evt === 'device_revoked') {
+                  if (isClubJaqkDemoBrowserSession()) return;
                   const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
                   if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
                   wipeLocalPlayerStateRef.current?.({
@@ -964,9 +974,13 @@ function PlayerTable() {
           });
         },
       });
+      const demoStaffHdr = isClubJaqkDemoBrowserSession() ? getStaffSession() : '';
       const res = await guardedFetch('/api/commander/services/request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(demoStaffHdr ? { 'x-staff-session': demoStaffHdr } : {}),
+        },
         body: JSON.stringify({
           venue_id: effectiveVenueId,
           table_number: parseInt(tableNumber, 10),

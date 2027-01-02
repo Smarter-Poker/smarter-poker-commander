@@ -21,6 +21,7 @@ import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermiss
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { attachLinkedMemberNumbers } from '../../../src/lib/commander/staffMemberLinks';
 import { signGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
+import { isClubJaqkDemoStaff } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 /** False when the card carries an account, email or phone that is someone else's. */
 export function cardFitsNewStaff(card, { user_id, email, phone } = {}) {
@@ -608,6 +609,13 @@ async function handlePatch(req, res) {
       return res.status(403).json({
         success: false,
         error: { code: 'OVERRIDE_NOT_PERMITTED', message: 'Temporary Override Sessions Cannot Rotate Staff Badges' },
+      });
+    }
+    if (isClubJaqkDemoStaff(authResult.staff)) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: { code: 'DEMO_PROTECTED', message: 'Shared Sample Staff Badge QR Codes Are Locked In Club JAQK Sample Mode' },
       });
     }
     if (!(await guardStaffSecondFactor(req, res, authResult.staff))) return undefined;

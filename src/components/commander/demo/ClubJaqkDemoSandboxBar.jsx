@@ -34,6 +34,8 @@ import {
   Copy,
   Send,
   X,
+  Clock,
+  Sliders,
 } from 'lucide-react';
 import { readStaffSession, currentAccessToken } from '../../../lib/commander/staffSession';
 import {
@@ -308,20 +310,21 @@ export function evaluateDemoBarVisibility(pathname) {
 }
 
 export function readSavedCollapsedState(pathname) {
-  if (typeof window === 'undefined') return false;
-  try {
-    const localVal = window.localStorage?.getItem(COLLAPSED_STORAGE_KEY);
-    if (localVal === '1') return true;
-    if (localVal === '0') return false;
-  } catch {
-    /* ignore localStorage restriction */
-  }
-  try {
-    const sessionVal = window.sessionStorage?.getItem(COLLAPSED_STORAGE_KEY);
-    if (sessionVal === '1') return true;
-    if (sessionVal === '0') return false;
-  } catch {
-    /* ignore sessionStorage restriction */
+  if (typeof window !== 'undefined') {
+    try {
+      const localVal = window.localStorage?.getItem(COLLAPSED_STORAGE_KEY);
+      if (localVal === '1') return true;
+      if (localVal === '0') return false;
+    } catch {
+      /* ignore localStorage restriction */
+    }
+    try {
+      const sessionVal = window.sessionStorage?.getItem(COLLAPSED_STORAGE_KEY);
+      if (sessionVal === '1') return true;
+      if (sessionVal === '0') return false;
+    } catch {
+      /* ignore sessionStorage restriction */
+    }
   }
   return Boolean(
     pathname
@@ -329,6 +332,8 @@ export function readSavedCollapsedState(pathname) {
       pathname.startsWith('/commander/displays/')
       || pathname === '/commander/tv'
       || pathname.startsWith('/commander/tv/')
+      || pathname.endsWith('/clock-display')
+      || pathname.startsWith('/commander/td/')
     ),
   );
 }
@@ -376,6 +381,8 @@ export default function ClubJaqkDemoSandboxBar() {
   const [sendingOwnerProposal, setSendingOwnerProposal] = useState(false);
   const [proposalError, setProposalError] = useState(null);
   const [proposalSent, setProposalSent] = useState(false);
+  const [liveTournamentId, setLiveTournamentId] = useState('');
+  const [overlayOpen, setOverlayOpen] = useState(false);
   const trackedSurfacesRef = useRef(new Set());
   const mirrorEmailInputRef = useRef(null);
   const ownerProposalEmailInputRef = useRef(null);
@@ -418,6 +425,88 @@ export default function ClubJaqkDemoSandboxBar() {
     if (!visible) return;
     setGmTourProgress(markTabGmTourStepVisited(router.pathname));
   }, [visible, router.pathname, router.asPath]);
+
+  // Hydrate live running tournament ID for 1-click Live TD Console & Wall Clock TV jumps
+  useEffect(() => {
+    if (!visible || typeof window === 'undefined') return undefined;
+    let cancelled = false;
+    try {
+      const cachedId = window.sessionStorage?.getItem('jaqk_live_tournament_id') || '';
+      if (cachedId) setLiveTournamentId(cachedId);
+    } catch { /* ignore */ }
+    fetch('/api/commander/demo/jaqk-status')
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((payload) => {
+        if (cancelled) return;
+        const tid = String(payload?.floor?.liveTournament?.id || '').trim();
+        if (tid) {
+          setLiveTournamentId(tid);
+          try { window.sessionStorage?.setItem('jaqk_live_tournament_id', tid); } catch { /* ignore */ }
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [visible]);
+
+  // Auto-hide dock while Hamburger Drawer (.cmd-menu-overlay / .standalone-approved-menu-backdrop)
+  // or any modal dialog ([aria-modal="true"]) is open so Sign Out & modal actions are 100% unobstructed,
+  // auto-collapse on mobile input focus, and keep safe bottom viewport padding when expanded.
+  useEffect(() => {
+    if (!visible || typeof document === 'undefined') return undefined;
+    const checkOverlays = () => {
+      const hasMenuOrModal = Boolean(
+        document.querySelector('.cmd-menu-overlay, .standalone-approved-menu-backdrop, [aria-modal="true"]'),
+      );
+      setOverlayOpen(hasMenuOrModal);
+    };
+    checkOverlays();
+    const observer = typeof MutationObserver === 'function'
+      ? new MutationObserver(checkOverlays)
+      : null;
+    if (observer && document.body) {
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'class'] });
+    }
+    const onFocusIn = (ev) => {
+      if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+      const el = ev?.target;
+      const tag = String(el?.tagName || '').toUpperCase();
+      if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && !el?.closest?.('[data-testid="jaqk-demo-sandbox-bar"]')) {
+        setCollapsed(true);
+      }
+    };
+    const onHubAnchorCapture = (ev) => {
+      const anchor = ev?.target?.closest?.('a[href^="https://smarter.poker/hub"]');
+      if (anchor) {
+        anchor.setAttribute('target', '_blank');
+        anchor.setAttribute('rel', 'noopener noreferrer');
+      }
+    };
+    window.addEventListener('focusin', onFocusIn);
+    document.addEventListener('click', onHubAnchorCapture, true);
+    return () => {
+      if (observer) observer.disconnect();
+      window.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('click', onHubAnchorCapture, true);
+    };
+  }, [visible]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.body) return undefined;
+    const isFullWallScreen = Boolean(
+      router.pathname?.startsWith('/commander/displays/')
+      || router.pathname === '/commander/tv'
+      || router.pathname?.startsWith('/commander/tv/')
+      || router.pathname?.endsWith('/clock-display'),
+    );
+    if (visible && !collapsed && !overlayOpen && !isFullWallScreen) {
+      document.body.style.paddingBottom = '76px';
+    } else {
+      document.body.style.paddingBottom = '';
+    }
+    return () => {
+      if (document.body) document.body.style.paddingBottom = '';
+    };
+  }, [visible, collapsed, overlayOpen, router.pathname]);
 
   // Lightweight once-per-surface fire-and-forget surface exploration telemetry (#5b)
   useEffect(() => {
@@ -845,15 +934,17 @@ export default function ClubJaqkDemoSandboxBar() {
     }
   }, [resetting]);
 
-  if (!visible) return null;
+  if (!visible || overlayOpen) return null;
 
   const selfServeTrialHref = buildSelfServeTrialRegisterHref(prospectCtx);
+  const tdConsoleHref = liveTournamentId ? `/commander/td/${liveTournamentId}` : '/commander/tournament-controls';
+  const clockTvHref = liveTournamentId ? `/commander/tournaments/${liveTournamentId}/clock-display` : '/commander/displays';
 
   if (collapsed) {
     return (
       <div
         data-testid="jaqk-demo-sandbox-pill"
-        className="fixed bottom-3 right-3 z-[9990]"
+        className="fixed bottom-3 right-3 z-[180] pb-[env(safe-area-inset-bottom)]"
       >
         <button
           type="button"
@@ -881,7 +972,7 @@ export default function ClubJaqkDemoSandboxBar() {
     <aside
       data-testid="jaqk-demo-sandbox-bar"
       aria-label="Club JAQK 24/7 Sample Surface Switcher"
-      className="fixed inset-x-0 bottom-0 z-[9990] pointer-events-none px-2 pb-2 sm:px-3 sm:pb-2.5"
+      className="fixed inset-x-0 bottom-0 z-[180] pointer-events-none px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pb-[max(0.625rem,env(safe-area-inset-bottom))]"
     >
       <div className="pointer-events-auto mx-auto max-w-7xl rounded-xl border border-slate-700/90 bg-slate-950/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md">
         {toastMsg && (
@@ -929,6 +1020,30 @@ export default function ClubJaqkDemoSandboxBar() {
                   </Link>
                 );
               })}
+              <Link
+                href={tdConsoleHref}
+                data-testid="jaqk-demo-td-console-link"
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  router.pathname?.startsWith('/commander/td/')
+                    ? 'border-blue-400 bg-blue-500/20 text-white'
+                    : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                }`}
+              >
+                <Sliders className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                <span>TD Console</span>
+              </Link>
+              <Link
+                href={clockTvHref}
+                data-testid="jaqk-demo-clock-tv-link"
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  router.pathname?.endsWith('/clock-display')
+                    ? 'border-blue-400 bg-blue-500/20 text-white'
+                    : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true" />
+                <span>Clock TV</span>
+              </Link>
             </nav>
           </div>
 
@@ -1063,7 +1178,7 @@ export default function ClubJaqkDemoSandboxBar() {
                 {showGmTour && (
                   <div
                     data-testid="jaqk-gm-tour-popover"
-                    className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-72 max-w-[calc(100vw-1.5rem)] z-[9995] rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                    className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-72 max-w-[calc(100vw-1.5rem)] z-[185] rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
                   >
                     <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
                       <div>
@@ -1228,7 +1343,7 @@ export default function ClubJaqkDemoSandboxBar() {
                 {showOwnerProposal && (
                   <div
                     data-testid="jaqk-owner-proposal-popover"
-                    className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-80 max-w-[calc(100vw-1.5rem)] z-[9995] rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                    className="fixed bottom-[5.75rem] xl:bottom-[3.75rem] left-3 right-3 sm:left-auto sm:right-3 sm:w-80 max-w-[calc(100vw-1.5rem)] z-[185] rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
                   >
                     <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
                       <div>

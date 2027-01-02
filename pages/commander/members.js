@@ -57,6 +57,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { JAQK_SAMPLE_PLAYER_CARDS, isClubJaqkDemoBrowserSession } from '../../src/lib/commander/clubJaqkDemoSession';
 import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { getMemberCardQrPayload } from '../../src/lib/commander/memberCardQr';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
@@ -2655,20 +2656,49 @@ export default function MembersPage() {
           />
         )}
         {showScanModal && (
-          <ScanMemberModal
-            isOpen={showScanModal}
-            onClose={() => setShowScanModal(false)}
-            venueId={venueId}
-            onMemberFound={handleScanMemberFound}
-            onCheckIn={handleScanCheckIn}
-            onAddToWaitlist={handleScanWaitlist}
-            onViewProfile={handleScanViewProfile}
-            onOpenCashier={handleScanCashier}
-            onOfflineLookup={async (rawCode) => {
-              const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
-              return lookupOfflineQr(venueId, rawCode);
-            }}
-          />
+          <>
+            <ScanMemberModal
+              isOpen={showScanModal}
+              onClose={() => setShowScanModal(false)}
+              venueId={venueId}
+              onMemberFound={handleScanMemberFound}
+              onCheckIn={handleScanCheckIn}
+              onAddToWaitlist={handleScanWaitlist}
+              onViewProfile={handleScanViewProfile}
+              onOpenCashier={handleScanCashier}
+              onOfflineLookup={async (rawCode) => {
+                const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
+                return lookupOfflineQr(venueId, rawCode);
+              }}
+            />
+            {isClubJaqkDemoBrowserSession() && (
+              <div
+                data-testid="jaqk-sample-card-picker-members"
+                className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100001] max-w-[calc(100vw-24px)] rounded-xl border border-[#1054AE] bg-[#0A1829]/95 px-3.5 py-2.5 shadow-2xl flex flex-wrap items-center gap-2"
+              >
+                <span className="text-xs font-bold text-[#F2F7FF] whitespace-nowrap">1-Tap Sample Card:</span>
+                {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+                  <SatinButton
+                    key={card.code}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      window.dispatchEvent(
+                        new CustomEvent(HARDWARE_SCAN_EVENT, {
+                          detail: { kind: 'member_card', code: card.code, raw: card.code },
+                          cancelable: true,
+                        }),
+                      );
+                    }}
+                    className="min-h-[44px] px-3 text-xs font-semibold whitespace-nowrap"
+                  >
+                    <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                    {card.label} ({card.cardNumber})
+                  </SatinButton>
+                ))}
+              </div>
+            )}
+          </>
         )}
         {idMatchChoice && (
           <IdMatchChooserDialog

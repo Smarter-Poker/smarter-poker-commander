@@ -277,6 +277,13 @@ export default function SSOPage() {
             >
               Sign In Manually
             </a>
+            <a
+              href="/commander/demo?fast=1"
+              referrerPolicy="no-referrer"
+              className={entryStyles.secondaryAction}
+            >
+              Explore Live Sample Room (Club JAQK 24/7)
+            </a>
           </div>
           <p className={entryStyles.smallPrint}>
             Continue With Your Smarter.Poker Account For A Fresh Sign-In Link.

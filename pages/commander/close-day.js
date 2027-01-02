@@ -16,6 +16,7 @@ import { createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { isClubJaqkDemoBrowserSession } from '../../src/lib/commander/clubJaqkDemoSession';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
@@ -79,6 +80,7 @@ export default function CloseDay() {
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
+  const [isDemoSession, setIsDemoSession] = useState(false);
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -188,6 +190,7 @@ export default function CloseDay() {
       }
       setStaff(parsed);
       setVenueId(parsed.venue_id);
+      setIsDemoSession(isClubJaqkDemoBrowserSession());
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[CloseDay] Redirect failed:', e?.message || e));
     }
@@ -476,14 +479,21 @@ export default function CloseDay() {
 
   const submitClose = useCallback(async () => {
     if (loadError || loading) return;
-    if (checklistBlocking > 0) return;
+    if (!isDemoSession && checklistBlocking > 0) return;
     if (pin.length !== 4 || verifying) return;
     setVerifying(true); setPinError(''); setCloseRefusal(''); clearLost();
     const attempts = attemptsRef.current;
     let sentKey = null;
-    const closed = ({ close: filedClose, room_open: stillOpen, audit_chain_anchor: filedAnchor }) => {
+    const closed = ({ close: filedClose, room_open: stillOpen, audit_chain_anchor: filedAnchor, dry_run: isDryRun, message: dryRunMsg }) => {
       if (filedAnchor) setAuditChainAnchor(filedAnchor);
       const close = asObject(filedClose);
+      if (isDryRun) {
+        if (close.id || close.close_date) setLastClose(close);
+        setPin(''); setPinError(''); setReasonDemanded(false); setStep(4);
+        setToast({ type: 'success', text: dryRunMsg || 'Sample Dry-Run Z-Report Generated (24/7 Live Sample Floor Remains Open)' });
+        busEmit.celebration('confetti');
+        return;
+      }
       if (stillOpen) {
         // That close was filed, and an owner has reopened the room since.
         setPin(''); setPinError('This Close Was Filed And The Room Was Reopened After It. Confirm With An Owner PIN To Amend It.');
@@ -579,25 +589,34 @@ export default function CloseDay() {
       else setPinError('Connection Error. The Day Was Not Closed. Please Try Again.');
     } finally { setVerifying(false); }
   }, [
-    loadError, loading, checklistBlocking, pin, verifying, venueId, todayKey, todayClose, dayStats, cageStats, expectedDrawer,
+    loadError, loading, isDemoSession, checklistBlocking, pin, verifying, venueId, todayKey, todayClose, dayStats, cageStats, expectedDrawer,
     parsedStartingBank, varianceReason, hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length, clockedInStaff.length, openFloorCalls.length,
     pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus, askLost, clearLost, attemptUrl,
   ]);
 
   useEffect(() => {
-    if ((step === 2 || step === 3) && !loading && !loadError && !allClear) {
+    if (isDemoSession && step === 2 && actualCashCount === '' && expectedDrawer > 0) {
+      setActualCashCount(String(expectedDrawer));
+    }
+    if (isDemoSession && step === 3 && pin === '') {
+      setPin('1234');
+    }
+  }, [isDemoSession, step, actualCashCount, expectedDrawer, pin]);
+
+  useEffect(() => {
+    if (!isDemoSession && (step === 2 || step === 3) && !loading && !loadError && !allClear) {
       setStep(1); setPin('');
       setToast({ type: 'error', text: 'Room Activity Changed. Recheck Readiness Before Closing.' });
     }
-  }, [step, loading, loadError, allClear]);
+  }, [isDemoSession, step, loading, loadError, allClear]);
 
   usePinPadKeys({
     active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,
     get busy() { return verifying || windowHasKeyboard(); },
     digits: pin,
     onDigits: (next) => { setPinError(''); setPin(next); },
-    onSubmit: () => { if (!(checklistBlocking > 0)) submitClose(); },
+    onSubmit: () => { if (isDemoSession || !(checklistBlocking > 0)) submitClose(); },
   });
 
   const printZReport = async (record = null) => {
@@ -703,6 +722,7 @@ export default function CloseDay() {
   }
 
   const stepCtx = {
+    isDemoSession,
     step, setStep, roomOpen, openTables, activeSessions, waitlistCount, openDrawers, allClear, forceCloseAll, closing,
     activeTournaments, clockedInStaff, clockingOutStaff, handleClockOutRemainingStaff, openFloorCalls, pendingHandoffs,
     router, venueId, currencyRefresh, CurrencyReportsPanel, printZReport, printThermalZTape, lastClose, todayClose, blindMode,

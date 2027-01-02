@@ -75,6 +75,10 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
       setResetError('Please Enter A Valid Email Address');
       return;
     }
+    if (cleaned.toLowerCase() === 'demo@clubjaqk.com') {
+      setResetError('Sample Account Credentials Are Fixed (demo@clubjaqk.com / ClubJAQK247! / PIN: 1234).');
+      return;
+    }
 
     setResetLoading(true);
     setResetError('');

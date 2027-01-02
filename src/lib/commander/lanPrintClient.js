@@ -6,6 +6,8 @@
  * and RJ11 cash-drawer solenoid kick pulses (`ESC p 0 25 250`).
  */
 
+import { isClubJaqkDemoBrowserSession } from './clubJaqkDemoSession';
+
 export const LAN_BRIDGE_BASE_URL = 'http://127.0.0.1:18100';
 export const LAN_BRIDGE_TOKEN_STORAGE_KEY = 'commander_lan_bridge_token';
 export const LAN_BRIDGE_PRINTER_IP_KEY = 'commander_lan_bridge_printer_ip';
@@ -109,6 +111,9 @@ export async function probeLanPrintBridge({
   timeoutMs = 1200,
   fetchImpl = typeof fetch === 'function' ? fetch : null,
 } = {}) {
+  if (baseUrl === LAN_BRIDGE_BASE_URL && typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    return { available: false, paired: false, mode: 'demo-virtual', version: '', capabilities: null, error: 'Virtual Browser Print Preview Active' };
+  }
   if (!fetchImpl) {
     return { available: false, paired: false, version: '', capabilities: null, error: 'Fetch Unavailable' };
   }
@@ -170,6 +175,9 @@ export async function sendLanEscPosPrint({
   timeoutMs = 5000,
   fetchImpl = typeof fetch === 'function' ? fetch : null,
 } = {}) {
+  if (baseUrl === LAN_BRIDGE_BASE_URL && typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    return { ok: false, printed: false, code: 'DEMO_VIRTUAL_PREVIEW', error: 'Virtual Browser Print Preview Active' };
+  }
   if (!fetchImpl) {
     return { ok: false, printed: false, error: 'Fetch Unavailable' };
   }
@@ -263,6 +271,9 @@ export async function kickLanCashDrawer({
   timeoutMs = 4500,
   fetchImpl = typeof fetch === 'function' ? fetch : null,
 } = {}) {
+  if (baseUrl === LAN_BRIDGE_BASE_URL && typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    return { ok: false, kicked: false, code: 'DEMO_VIRTUAL_PREVIEW', error: 'Virtual Browser Print Preview Active' };
+  }
   if (!fetchImpl) {
     return { ok: false, kicked: false, error: 'Fetch Unavailable' };
   }

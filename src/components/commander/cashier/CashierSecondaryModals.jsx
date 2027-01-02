@@ -7,6 +7,7 @@ import { resolveTxType } from './cashierUtils';
 import { cageOffline, OFFLINE_CAGE_TEXT } from '../../../lib/commander/cageFetch';
 import { PIN_PAD_KEYS } from '../../../lib/commander/usePinPadKeys';
 import { DialogHead, CashierPinSubmitButton } from './CashierDialogParts';
+import { JAQK_SAMPLE_PLAYER_CARDS, isClubJaqkDemoBrowserSession } from '../../../lib/commander/clubJaqkDemoSession';
 import { CashierTransactionLogPanel } from './CashierTransactionLogPanel';
 import { CashierAddTimeModal } from './CashierAddTimeModal';
 import { CashierBuyInModal } from './CashierBuyInModal';
@@ -203,6 +204,25 @@ export function CashierPlayerSearchModal({
             <Loader2 className={`w-4 h-4 animate-spin ${dlg.fieldBusy}`} aria-hidden="true" />
           )}
         </div>
+
+        {typeof window !== 'undefined' && isClubJaqkDemoBrowserSession() && (
+          <div data-testid="jaqk-sample-card-picker-cashier-search" className="rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-2.5 space-y-1.5">
+            <p className="text-[11px] font-bold text-[#BDD0E2]">1-Tap Sample Player Card (Simulates Scanner):</p>
+            <div className="flex flex-wrap gap-2">
+              {JAQK_SAMPLE_PLAYER_CARDS.map((card) => (
+                <SatinButton
+                  key={card.code}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onScanResult(card.code)}
+                  className="min-h-[44px] px-3 text-xs font-semibold"
+                >
+                  {card.label} ({card.cardNumber})
+                </SatinButton>
+              ))}
+            </div>
+          </div>
+        )}
 
         {searchResults.length > 0 && (
           <div className={dlg.list}>

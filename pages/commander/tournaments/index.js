@@ -152,6 +152,15 @@ function EventDetails({ t, start, date, venueTz, finishBadge, canDirect, onOpen,
         </div>}
         <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <SatinButton variant="primary" aria-label={'Open ' + t.name + ' In Director'} onClick={onOpen}>Open In Director</SatinButton>
+        {live && (
+          <SatinButton
+            variant="secondary"
+            aria-label={'Open ' + t.name + ' Wall Clock TV'}
+            onClick={() => window.open(`/commander/tournaments/${t.id}/clock-display`, '_blank', 'noopener,noreferrer')}
+          >
+            Open Wall Clock TV
+          </SatinButton>
+        )}
         {canDirect && (live || upcoming) && <SatinButton aria-label="Event Readiness" onClick={onReady}>Event Readiness</SatinButton>}
       </div>
     </>
@@ -844,6 +853,36 @@ export default function CommanderTournamentsPage() {
               </div>
             )}
           </section>
+        )}
+
+        {!loadError && lists.in_progress?.length > 0 && (
+          <div
+            data-testid="live-tournament-quick-launch"
+            className="mb-3 rounded-xl border border-[#1054AE]/50 bg-[#0A1829] p-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">Live Clock Running Now</div>
+              <div className="text-sm font-extrabold text-[#F2F7FF] truncate">{lists.in_progress[0].name}</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton
+                variant="primary"
+                size="sm"
+                onClick={() => router.push(`/commander/td/${lists.in_progress[0].id}`)}
+                className="min-h-[44px] px-3.5 text-xs font-bold"
+              >
+                Live TD Console
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => router.push(`/commander/tournaments/${lists.in_progress[0].id}/clock-display`)}
+                className="min-h-[44px] px-3.5 text-xs font-bold"
+              >
+                Wall Clock TV
+              </SatinButton>
+            </div>
+          </div>
         )}
 
         <div className={styles.metrics}>

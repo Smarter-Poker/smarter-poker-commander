@@ -23,6 +23,7 @@
 import { getMemberCardQrPayload } from './memberCardQr';
 import { qrSymbol, qrImageUrl } from './qrSymbol';
 import { escapeHtml, autoPrintReceipt } from './receiptTemplates';
+import { isClubJaqkDemoBrowserSession } from './clubJaqkDemoSession';
 import {
   resolveEffectiveMemberPhoto,
   isDefaultHubAvatar,
@@ -468,6 +469,16 @@ export function buildMemberCardThermalPayload(member, options = {}) {
 export async function autoPrintMemberCard(member, options = {}) {
   // Practice: the card window goes on as if it printed, and the practice bar says it did not.
   if (typeof window !== 'undefined' && window.__cashierPractice) return { ...window.__cashierPractice.printOff(), error: '', printed: true, method: 'practice' };
+  if (typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    return {
+      printed: true,
+      method: 'virtual-preview',
+      error: '',
+      format: options.format || '80mm',
+      theme: options.theme || 'dark',
+      copies: 1,
+    };
+  }
   const qrPayload = getMemberCardQrPayload(member);
   if (!qrPayload) {
     return { printed: false, method: 'none', error: 'Member Has No Scannable QR Code Or Member Number.' };

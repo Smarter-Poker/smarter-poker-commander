@@ -52,16 +52,18 @@ const TablesPitToolsMenu = dynamic(
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
 
+const C_BLUE = '#1054AE';
+const BG_BLUE = 'rgba(16, 84, 174,0.15)';
 const STATUS_COLORS = {
-  available: { bg: 'rgba(16, 84, 174,0.15)', border: '#1054AE', text: '#1054AE', label: 'Available' },
-  in_use: { bg: 'rgba(16, 84, 174,0.15)', border: '#1054AE', text: '#1054AE', label: 'In Use' },
-  reserved: { bg: 'rgba(16, 84, 174,0.15)', border: '#1054AE', text: '#1054AE', label: 'Reserved' },
+  available: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Available' },
+  in_use: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'In Use' },
+  reserved: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Reserved' },
   maintenance: { bg: 'rgba(239,68,68,0.15)', border: '#EF4444', text: '#EF4444', label: 'Maintenance' },
 };
 
 const PURPOSE_COLORS = {
-  cash_game: { bg: 'rgba(16, 84, 174,0.15)', border: '#1054AE', text: '#1054AE', label: 'Cash Game' },
-  tournament: { bg: 'rgba(16, 84, 174,0.15)', border: '#1054AE', text: '#1054AE', label: 'Tournament' },
+  cash_game: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Cash Game' },
+  tournament: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Tournament' },
 };
 
 
@@ -208,15 +210,16 @@ export default function CommanderTablesPage() {
 
   // Check staff session (never return Promise from useEffect)
   useEffect(() => {
+    const goLogin = () => router.push('/commander/login').catch(() => {});
     const storedStaff = getStaffSession();
     if (!storedStaff) {
-      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+      goLogin();
       return;
     }
     try {
       const staffData = JSON.parse(storedStaff);
       if (!staffData.venue_id) {
-        router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+        goLogin();
         return;
       }
       setStaff(staffData);
@@ -229,7 +232,7 @@ export default function CommanderTablesPage() {
         }
       } catch { /* ignore storage errors */ }
     } catch {
-      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+      goLogin();
     }
   }, [router]);
 
@@ -562,7 +565,7 @@ export default function CommanderTablesPage() {
                     // open a new tab through the ordinary href.
                     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                     event.preventDefault();
-                    router.push('/commander/must-move').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+                    router.push('/commander/must-move').catch(() => {});
                   }}
                   className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#F2F7FF]"
                 >

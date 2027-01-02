@@ -65,6 +65,7 @@ import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import {
+  JAQK_SAMPLE_PLAYER_CARDS,
   isClubJaqkDemoBrowserSession,
   releaseDemoKioskAndDeviceLocks,
 } from '../../src/lib/commander/clubJaqkDemoProspect';
@@ -2088,6 +2089,25 @@ export default function MembershipKiosk() {
         {/* ===== KIOSK COMP REDEMPTION SELF-SERVICE ===== */}
         {mode === 'comps' && (
           <div className="kiosk-flow">
+            {isClubJaqkDemoBrowserSession() && (
+              <div data-testid="jaqk-sample-card-picker-kiosk-comps" className="mb-3 rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#BDD0E2]">Sample Player Card:</span>
+                <div className="flex flex-wrap gap-2">
+                  {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+                    <SatinButton
+                      key={card.code}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setCompScannedCode({ code: card.code, nonce: Date.now() })}
+                      className="min-h-[44px] px-3 text-xs font-semibold"
+                    >
+                      <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                      {card.label} ({card.cardNumber})
+                    </SatinButton>
+                  ))}
+                </div>
+              </div>
+            )}
             <KioskCompRedemptionPanel
               venueId={venueId}
               staffHeader={staffHeader}
@@ -2110,6 +2130,25 @@ export default function MembershipKiosk() {
         {/* ===== KIOSK REWARDS: ladder, points activity, rewards store vouchers ===== */}
         {mode === 'rewards' && (
           <div className="kiosk-flow">
+            {isClubJaqkDemoBrowserSession() && (
+              <div data-testid="jaqk-sample-card-picker-kiosk-rewards" className="mb-3 rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#BDD0E2]">Sample Player Card:</span>
+                <div className="flex flex-wrap gap-2">
+                  {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+                    <SatinButton
+                      key={card.code}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setRewardsScannedCode({ code: card.code, nonce: Date.now() })}
+                      className="min-h-[44px] px-3 text-xs font-semibold"
+                    >
+                      <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                      {card.label} ({card.cardNumber})
+                    </SatinButton>
+                  ))}
+                </div>
+              </div>
+            )}
             <KioskRewardsPanel
               venueId={venueId}
               staffHeader={staffHeader}
@@ -2388,6 +2427,26 @@ export default function MembershipKiosk() {
                   {isNonEnKiosk ? kioskStrings.checkInButton : 'Check In'}
                 </SatinButton></div>
 
+                {isClubJaqkDemoBrowserSession() && (
+                  <div data-testid="jaqk-sample-card-picker-kiosk-checkin" className="rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-3 space-y-2">
+                    <p className="text-xs font-bold text-[#BDD0E2] text-center">1-Tap Sample Player Card (No Scanner Needed)</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+                        <SatinButton
+                          key={card.code}
+                          variant="secondary"
+                          type="button"
+                          onClick={() => { setScanQR(card.code); handleScanCheckIn(card.code); }}
+                          className="min-h-[44px] px-3 py-2 text-xs font-semibold justify-center"
+                        >
+                          <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                          {card.label} ({card.cardNumber})
+                        </SatinButton>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
                     <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
@@ -2528,7 +2587,26 @@ export default function MembershipKiosk() {
                     <button type="button" aria-label="Scan Player Card" className="kiosk-scan-photo" onClick={() => startCameraScan(handleAccountCard)}><CardGuide venue={displayVenueName} logo={logoUrl} /><span>{scanError ? 'Retry Camera' : 'Scan Your Player QR Code'}</span></button>}</div>
                   <div><label htmlFor="account-card">Or Enter Player Card Code</label>
                     <input id="account-card" value={scanQR} onChange={e => setScanQR(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && scanQR.trim()) handleAccountCard(scanQR); }} placeholder="Scan Or Enter The Code On Your QR Card" autoComplete="off" />
-                    <SatinButton variant="primary" disabled={!scanQR.trim()} className="companion-face face-open" onClick={() => handleAccountCard(scanQR)}>Open My Account</SatinButton></div>
+                    <SatinButton variant="primary" disabled={!scanQR.trim()} className="companion-face face-open" onClick={() => handleAccountCard(scanQR)}>Open My Account</SatinButton>
+                    {isClubJaqkDemoBrowserSession() && (
+                      <div data-testid="jaqk-sample-card-picker-kiosk-account" className="mt-3 pt-3 border-t border-[#445E77] space-y-2">
+                        <p className="text-xs font-bold text-[#BDD0E2]">1-Tap Sample Player Card:</p>
+                        <div className="flex flex-wrap gap-2">
+                          {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+                            <SatinButton
+                              key={card.code}
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => { setScanQR(card.code); handleAccountCard(card.code); }}
+                              className="min-h-[44px] px-3 text-xs font-semibold"
+                            >
+                              <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                              {card.label} ({card.cardNumber})
+                            </SatinButton>
+                          ))}
+                        </div>
+                      </div>
+                    )}</div>
                 </div>
               </div>
             )}
@@ -2610,6 +2688,26 @@ export default function MembershipKiosk() {
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
                     <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
+                  </div>
+                )}
+
+                {isClubJaqkDemoBrowserSession() && (
+                  <div data-testid="jaqk-sample-card-picker-kiosk-waitlist" className="rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-3 space-y-2">
+                    <p className="text-xs font-bold text-[#BDD0E2] text-center">1-Tap Sample Player Card (No Scanner Needed)</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+                        <SatinButton
+                          key={card.code}
+                          variant="secondary"
+                          type="button"
+                          onClick={() => { setScanQR(card.code); handleScanJoinWaitlist(card.code); }}
+                          className="min-h-[44px] px-3 py-2 text-xs font-semibold justify-center"
+                        >
+                          <QrCode className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                          {card.label} ({card.cardNumber})
+                        </SatinButton>
+                      ))}
+                    </div>
                   </div>
                 )}
 

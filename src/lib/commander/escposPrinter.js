@@ -13,6 +13,7 @@
  */
 
 import { JAQK_INK } from './jaqkReceiptInk';
+import { isClubJaqkDemoBrowserSession } from './clubJaqkDemoSession';
 import { solidReceiptLogo } from './receiptInk';
 import { capitalizeReceiptLine, capitalizeReceiptText } from './receiptText';
 import { receiptArtwork, configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
@@ -393,6 +394,7 @@ function getElectronAppVersion() {
 
 /** The practice cashier is open in this tab (practiceWall.js): no printer, drawer or print record is touched. */
 const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
+const demoSandboxOn = () => typeof window !== 'undefined' && isClubJaqkDemoBrowserSession();
 
 function getElectronPreloadLanBridge() {
   if (typeof window === 'undefined') return null;
@@ -409,7 +411,7 @@ function getElectronPreloadLanBridge() {
 }
 
 function getDesktopLanBridge() {
-  if (practiceOn()) return null;
+  if (practiceOn() || demoSandboxOn()) return null;
   return getElectronPreloadLanBridge() || _localHttpBridge || null;
 }
 
@@ -420,7 +422,7 @@ function getDesktopLanBridge() {
  * silent OS printing whenever Club Commander Desktop v1.1.5+ is running locally.
  */
 export async function probeLocalPrintBridge(options = {}) {
-  if (practiceOn()) return { available: false, mode: 'none', version: '', capabilities: null };
+  if (practiceOn() || demoSandboxOn()) return { available: false, mode: 'none', version: '', capabilities: null };
   const force = Boolean(options?.force);
   if (getElectronPreloadLanBridge()) {
     const pre = getElectronPreloadLanBridge();
@@ -2886,7 +2888,7 @@ export async function disconnectThermalPrinter(options = {}) {
  * @returns {Promise<{ connected: boolean, printer?: object, transport?: string, protocol?: string }>}
  */
 export async function tryReconnectThermalPrinter() {
-  if (practiceOn()) return { connected: false };
+  if (practiceOn() || demoSandboxOn()) return { connected: false };
   if (isThermalPrinterConnected()) {
     return {
       connected: true,

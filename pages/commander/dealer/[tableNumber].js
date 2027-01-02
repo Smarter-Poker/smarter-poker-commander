@@ -60,6 +60,7 @@ import {
   hardwareSeatScan, isTournamentReceiptCode, seatScanCode,
 } from '../../../src/lib/commander/seatScanInput';
 import { HARDWARE_SCAN_EVENT } from '../../../src/lib/commander/hardwareWedgeState';
+import { isClubJaqkDemoBrowserSession, releaseDemoKioskAndDeviceLocks } from '../../../src/lib/commander/clubJaqkDemoSession';
 const loadSupabase = () => import('../../../src/lib/supabase').then((m) => m.supabase || m.default || null);
 import {
   extractLocalDeviceId,
@@ -555,8 +556,12 @@ export default function DealerTablet() {
   const wipeLocalDealerStateRef = useRef(null);
 
   const createDealerFetch = useCallback((vidOverride) => {
-    const vid = vidOverride || table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || '';
-    const hasCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
+    const isDemoSession = isClubJaqkDemoBrowserSession();
+    if (isDemoSession && typeof window !== 'undefined') {
+      releaseDemoKioskAndDeviceLocks(window.localStorage, window.sessionStorage);
+    }
+    const vid = vidOverride || table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || (isDemoSession ? '1996' : '');
+    const hasCred = !isPreview && !isDemoSession && Boolean(getDeviceCredential(vid, tableNumber));
     if (!hasCred) return commanderFetch;
     const hasStaff = Boolean(getStaffSession());
     return createGuardedTabletFetch({
@@ -903,8 +908,9 @@ export default function DealerTablet() {
 
   const fetchTabletSync = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
-    const vid = table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || '';
-    const hasDeviceCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
+    const isDemoSession = isClubJaqkDemoBrowserSession();
+    const vid = table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || (isDemoSession ? '1996' : '');
+    const hasDeviceCred = !isPreview && !isDemoSession && Boolean(getDeviceCredential(vid, tableNumber));
     if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && !hasDeviceCred && !getStaffSession()) {
       return;
     }
@@ -1313,7 +1319,7 @@ export default function DealerTablet() {
     setAckedDirectiveIds((prev) => ({ ...prev, [dirId]: true }));
     try {
       const vid = table?.venue_id || venueId || lastKnownVenueIdRef.current || '';
-      const hasDeviceCred = Boolean(getDeviceCredential(vid, tableNumber));
+      const hasDeviceCred = !isClubJaqkDemoBrowserSession() && Boolean(getDeviceCredential(vid, tableNumber));
       const fetcher = hasDeviceCred
         ? createGuardedTabletFetch({
           venueId: vid,
@@ -1454,7 +1460,7 @@ export default function DealerTablet() {
         unsub = subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
           const evt = String(payload?.event_type || payload?.reason || '');
           if (evt === 'device_revoked') {
-            if (isPreview) return;
+            if (isPreview || isClubJaqkDemoBrowserSession()) return;
             const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
             if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
             wipeLocalDealerStateRef.current?.({

@@ -37,6 +37,17 @@ import {
 import { businessDateKey } from './businessDate';
 import { placeMemberTag, resolveMemberCashTag } from './cashMemberTag';
 import { invalidateDeviceRevocationCache } from './deviceCredential';
+import {
+  JAQK_SAFE_AVATAR_URL,
+  checkClubJaqk24x7FloorFreshness,
+  syncClubJaqkSecondaryModules,
+} from './clubJaqkDemoSecondaryModules';
+
+export {
+  JAQK_SAFE_AVATAR_URL,
+  checkClubJaqk24x7FloorFreshness,
+  syncClubJaqkSecondaryModules,
+};
 
 export {
   PROSPECT_CONTEXT_SESSION_KEY,
@@ -830,7 +841,7 @@ export async function ensureClubJaqkDemoAccount(
     }
   }
 
-  // 4. Best-effort non-blocking profiles upsert
+  // 4. Best-effort non-blocking profiles upsert (clears any relative /avatars/* URL that 404s on commander.smarter.poker)
   try {
     const { error: profileUpsertErr } = await supabaseAdmin
       .from('profiles')
@@ -840,6 +851,9 @@ export async function ensureClubJaqkDemoAccount(
           email: JAQK_DEMO_EMAIL,
           full_name: JAQK_DEMO_DISPLAY_NAME,
           display_name: JAQK_DEMO_DISPLAY_NAME,
+          avatar_url: JAQK_SAFE_AVATAR_URL,
+          arena_avatar_url: null,
+          use_avatar_as_profile_pic: false,
         },
         { onConflict: 'id' },
       );
@@ -856,6 +870,7 @@ export async function ensureClubJaqkDemoAccount(
 
   if (existingStaff?.id) {
     const needsPinWrite = Boolean(forcePinReset || (!existingStaff.pin_hash && !existingStaff.pin_code));
+    const expectedDemoQr = `STAFF-${JAQK_VENUE_ID}-JAQKDEMO`;
     const { data: updatedStaff, error: staffUpdateErr } = await supabaseAdmin
       .from('commander_staff')
       .update({
@@ -866,6 +881,7 @@ export async function ensureClubJaqkDemoAccount(
         user_id: demoUser.id,
         linked_user_id: demoUser.id,
         permissions: permissionsPayload,
+        ...(existingStaff.qr_code !== expectedDemoQr ? { qr_code: expectedDemoQr } : {}),
         ...(needsPinWrite ? { pin_code: JAQK_DEMO_PIN, pin_updated_at: nowIso } : {}),
       })
       .eq('id', existingStaff.id)
@@ -1117,9 +1133,13 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
     }
 
     const cleanCount = members.length - deletedMembers;
-    if (venueId === JAQK_VENUE_ID && cleanCount < 90) {
-      const existingNumbers = new Set(members.map((m) => String(m.member_number || '')));
-      const missingSeeds = JAQK_SEED_MEMBERS
+    if (venueId === JAQK_VENUE_ID) {
+      const survivingMembers = members.filter(
+        (m) => !isSyntheticCommanderPersonName(m.first_name, m.last_name, m.email),
+      );
+      const existingNumbers = new Set(survivingMembers.map((m) => String(m.member_number || '')));
+      const candidatePool = cleanCount < 90 ? JAQK_SEED_MEMBERS : JAQK_SEED_MEMBERS.slice(0, 3);
+      const missingSeeds = candidatePool
         .filter((seed) => !existingNumbers.has(seed.member_number))
         .map((seed) => ({ venue_id: JAQK_VENUE_ID, ...seed }));
       if (missingSeeds.length > 0) {
@@ -1128,6 +1148,20 @@ export async function purgeSyntheticClubJaqkRecords(supabaseAdmin, venueId = JAQ
           .insert(missingSeeds);
         if (seedMembersErr) {
           console.warn('[clubJaqkDemo24x7] member seed warning:', seedMembersErr.message || seedMembersErr);
+        }
+      }
+      // Guarantee canonical QR codes on the 3 sample player cards used by 1-tap scanner pickers
+      for (const canonicalSeed of JAQK_SEED_MEMBERS.slice(0, 3)) {
+        const existingCard = survivingMembers.find((m) => String(m.member_number || '') === canonicalSeed.member_number);
+        if (existingCard?.id) {
+          const { error: fixQrErr } = await supabaseAdmin
+            .from('commander_members')
+            .update({ qr_code: canonicalSeed.qr_code, membership_status: 'active' })
+            .eq('id', existingCard.id)
+            .eq('venue_id', JAQK_VENUE_ID);
+          if (fixQrErr) {
+            console.warn('[clubJaqkDemo24x7] canonical sample card qr sync warning:', fixQrErr.message || fixQrErr);
+          }
         }
       }
     }
@@ -1243,9 +1277,12 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
       || String(prevOpen?.opened_by_name || '').toUpperCase().includes('BEKAVAC');
 
     const hasRevokedDevices = Boolean(
-      baseTc.revoked_device_ids
-      && typeof baseTc.revoked_device_ids === 'object'
-      && Object.keys(baseTc.revoked_device_ids).length > 0,
+      (baseTc.revoked_device_ids
+        && typeof baseTc.revoked_device_ids === 'object'
+        && Object.keys(baseTc.revoked_device_ids).length > 0)
+      || (baseTc.revoked_table_versions
+        && typeof baseTc.revoked_table_versions === 'object'
+        && Object.keys(baseTc.revoked_table_versions).length > 0),
     );
 
     const freshOpenedIso = new Date(nowMs - 90 * 60 * 1000).toISOString();
@@ -1253,6 +1290,7 @@ async function ensureClubJaqkOpenBusinessDay(supabaseAdmin, { nowDate, nowMs, no
       ...baseTc,
       room_status: 'open',
       revoked_device_ids: {},
+      revoked_table_versions: {},
       last_open_day: needsOpenRefresh
         ? {
             business_date: todayChicago,
@@ -2249,7 +2287,7 @@ async function ensureDailyCageTransactions(
       { slot: '07', type: 'time_purchase', amount: 165, table_number: 1, seat_number: 4, minsAgo: 92 },
       { slot: '08', type: 'cash_out', amount: 1420, table_number: 2, seat_number: 6, minsAgo: 78 },
       { slot: '09', type: 'buy_in', amount: 3000, table_number: 12, seat_number: 4, minsAgo: 64 },
-      { slot: '10', type: 'buy_in', amount: 2000, table_number: 8, seat_number: 5, minsAgo: 49 },
+      { slot: '10', type: 'membership', amount: 45, table_number: 1, seat_number: 2, minsAgo: 49 },
       { slot: '11', type: 'cash_out', amount: 2395, table_number: 4, seat_number: 2, minsAgo: 31 },
       { slot: '12', type: 'buy_in', amount: 1500, table_number: 3, seat_number: 7, minsAgo: 16 },
     ];
@@ -2271,7 +2309,7 @@ async function ensureDailyCageTransactions(
         player_name: playerName,
         type: sp.type,
         amount: sp.amount,
-        chip_count: sp.type === 'time_purchase' ? 0 : sp.amount,
+        chip_count: sp.type === 'time_purchase' || sp.type === 'membership' ? 0 : sp.amount,
         payment_method: 'cash',
         rebuy_fee: 0,
         table_number: sp.table_number,
@@ -3452,6 +3490,23 @@ export async function runClubJaqk24x7FloorHeartbeat(
 
   const seatedTournamentPlayersCount = primarySeatedCount + secondarySeatedCount;
   const runningTournamentsCount = (activeRunning ? 1 : 0) + (secondaryRunning ? 1 : 0);
+
+  await syncClubJaqkSecondaryModules(supabaseAdmin, {
+    nowDate,
+    nowMs,
+    nowIso,
+    todayChicago,
+    tables,
+    tablesById,
+    runningGames,
+    memberPool: cleanMembers,
+    activeWaitlistCount: activeWaitlist.length,
+    seatedPlayersCount: seatedCashPlayersCount + seatedTournamentPlayersCount,
+    liveTournamentId: activeRunning?.id || null,
+    completedTournamentId: completedToday?.id || null,
+    managerStaffId: managerStaff?.id || null,
+    cashierStaffId: cashierStaff?.id || null,
+  });
 
   return {
     ok: true,
