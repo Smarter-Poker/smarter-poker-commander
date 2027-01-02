@@ -15,6 +15,7 @@
  * `crypto-browserify`.
  */
 
+import { withScheduledBreaks } from './structureValidation';
 import {
   PROSPECT_CONTEXT_SESSION_KEY,
   GM_TOUR_SESSION_KEY,
@@ -563,7 +564,8 @@ export const JAQK_CASH_GAME_SPECS = Object.freeze([
 
 export const JAQK_TOURNAMENT_TABLE_NUMBERS = Object.freeze([15, 16, 17, 18, 19]);
 
-export const JAQK_TDA_16_BLIND_STRUCTURE = Object.freeze([
+// A break is 15 minutes, the same as a level, so computeLiveTournamentClockState can count it as one row.
+export const JAQK_TDA_BLIND_STRUCTURE = Object.freeze(withScheduledBreaks([
   { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration_minutes: 15, duration: 15 },
   { level: 2, small_blind: 200, big_blind: 300, ante: 300, duration_minutes: 15, duration: 15 },
   { level: 3, small_blind: 200, big_blind: 400, ante: 400, duration_minutes: 15, duration: 15 },
@@ -580,7 +582,11 @@ export const JAQK_TDA_16_BLIND_STRUCTURE = Object.freeze([
   { level: 14, small_blind: 5000, big_blind: 10000, ante: 10000, duration_minutes: 15, duration: 15 },
   { level: 15, small_blind: 6000, big_blind: 12000, ante: 12000, duration_minutes: 15, duration: 15 },
   { level: 16, small_blind: 8000, big_blind: 16000, ante: 16000, duration_minutes: 15, duration: 15 },
-]);
+  { level: 17, small_blind: 10000, big_blind: 20000, ante: 20000, duration_minutes: 15, duration: 15 },
+  { level: 18, small_blind: 12000, big_blind: 24000, ante: 24000, duration_minutes: 15, duration: 15 },
+  { level: 19, small_blind: 15000, big_blind: 30000, ante: 30000, duration_minutes: 15, duration: 15 },
+  { level: 20, small_blind: 20000, big_blind: 40000, ante: 40000, duration_minutes: 15, duration: 15 },
+]));
 
 export const JAQK_PAYOUT_STRUCTURE = Object.freeze([
   { place: 1, percentage: 35, amount: 3500 },
@@ -3382,7 +3388,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
         tables_remaining: Math.max(1, primaryTourneyTables.length),
         total_chips_in_play: 900000,
         average_stack: 37500,
-        blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+        blind_structure: [...JAQK_TDA_BLIND_STRUCTURE],
         payout_structure: [...JAQK_PAYOUT_STRUCTURE],
         settings: buildClockSettings(activeRunning.settings, 3, freshLevelStartIso),
         broadcast_to_smarter: false,
@@ -3458,7 +3464,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
         tables_remaining: Math.max(1, primaryTourneyTables.length),
         total_chips_in_play: 900000,
         average_stack: 37500,
-        blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+        blind_structure: [...JAQK_TDA_BLIND_STRUCTURE],
         payout_structure: [...JAQK_PAYOUT_STRUCTURE],
         settings: buildClockSettings(null, 3, freshLevelStartIso),
         broadcast_to_smarter: false,
@@ -3570,7 +3576,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
           tables_remaining: secondaryTourneyTables.length,
           total_chips_in_play: 480000,
           average_stack: 34285,
-          blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+          blind_structure: [...JAQK_TDA_BLIND_STRUCTURE],
           payout_structure: [...JAQK_PAYOUT_STRUCTURE],
           settings: buildClockSettings(secondaryRunning.settings, 5, secLevelStartIso),
           broadcast_to_smarter: false,
@@ -3638,7 +3644,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
           tables_remaining: secondaryTourneyTables.length,
           total_chips_in_play: 480000,
           average_stack: 34285,
-          blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+          blind_structure: [...JAQK_TDA_BLIND_STRUCTURE],
           payout_structure: [...JAQK_PAYOUT_STRUCTURE],
           settings: buildClockSettings(null, 5, secLevelStartIso),
           broadcast_to_smarter: false,
@@ -3773,7 +3779,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
         paying_places: 5,
         late_registration_levels: 6,
         late_reg_open: true,
-        blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+        blind_structure: [...JAQK_TDA_BLIND_STRUCTURE],
         payout_structure: [...JAQK_PAYOUT_STRUCTURE],
         broadcast_to_smarter: false,
         updated_at: nowIso,
@@ -3829,7 +3835,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
         late_reg_open: false,
         total_chips_in_play: 480000,
         average_stack: 480000,
-        blind_structure: [...JAQK_TDA_16_BLIND_STRUCTURE],
+        blind_structure: [...JAQK_TDA_BLIND_STRUCTURE],
         payout_structure: [...JAQK_PAYOUT_STRUCTURE],
         final_payouts: [...JAQK_SAMPLE_FINAL_PAYOUTS],
         broadcast_to_smarter: false,

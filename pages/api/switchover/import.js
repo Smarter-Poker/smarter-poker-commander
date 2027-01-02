@@ -22,6 +22,7 @@ import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { parseCompetitorSwitchoverPayload } from '../../../src/lib/commander/competitorSwitchover';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
+import { withScheduledBreaks } from '../../../src/lib/commander/structureValidation';
 
 const SWITCHOVER_ROLES = Object.freeze(['owner', 'manager', 'admin']);
 const SAFE_IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{8,160}$/;
@@ -397,7 +398,7 @@ export default async function handler(req, res) {
         buyin_amount: tpl.buyin_amount,
         buyin_fee: tpl.buyin_fee,
         starting_chips: tpl.starting_chips,
-        blind_structure: tpl.blind_structure,
+        blind_structure: withScheduledBreaks(tpl.blind_structure),
         allows_rebuys: tpl.allows_rebuys,
         allows_addon: tpl.allows_addon,
         settings: tpl.settings,

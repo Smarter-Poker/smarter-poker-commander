@@ -458,7 +458,7 @@ function ClockBoard({ pulse, countdown, level, status, statusDetail, totalEntrie
     </section>;
   }
 
-  const breakInline = nextBreak && nextBreak !== '--:--' && !breakActive &&
+  const breakInline = nextBreak && !['--:--', 'None'].includes(nextBreak) && !breakActive &&
     (!allowed('next_break') ? false : grid ? !grid.cells.next_break : ![...zones.left, ...zones.right].includes('next_break'));
   const timerFrame = place => <div className={styles.timeFrame} data-clock-section="timer" style={place || undefined}>
     <div className={styles.level}>{tr(`Level ${level}`)}</div>

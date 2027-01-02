@@ -113,6 +113,33 @@ export function normalizeStructure(structure) {
   return coerceStructure(structure).map(normalizeLevel);
 }
 
+/** Every tournament template gives the players a break at least this often (owner rule, 2027-01-02). */
+export const MAX_MINUTES_BETWEEN_BREAKS = 120;
+
+/**
+ * The same structure with a 15 minute break added wherever play would run past
+ * two hours without one. Breaks already there (color-ups, dinner, bag and tag)
+ * keep their place, and nothing is added after the last level.
+ */
+export function withScheduledBreaks(structure) {
+  const out = [];
+  let played = 0;
+  for (const row of coerceStructure(structure)) {
+    if (isBreakRow(row)) {
+      played = 0;
+    } else {
+      const minutes = levelDuration(row) || 0;
+      if (played > 0 && played + minutes > MAX_MINUTES_BETWEEN_BREAKS) {
+        out.push({ is_break: true, duration: 15, label: 'Break' });
+        played = 0;
+      }
+      played += minutes;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
 function num(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;

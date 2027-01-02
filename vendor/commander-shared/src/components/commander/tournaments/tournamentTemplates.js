@@ -17,6 +17,7 @@ import {
     attachLimitStudFields,
     formatTournamentCurrency,
 } from '../../../lib/commander/tournamentAnalytics.js';
+import { withScheduledBreaks } from '../../../lib/commander/structureValidation.js';
 
 export const TDA_BLIND_PROGRESSION = [
     [50, 100],
@@ -2638,12 +2639,12 @@ function enrichTemplate(tpl) {
         : getDefaultRedrawLevels(tableMax);
     const payoutPreset = getDefaultPayoutPreset(tpl);
     const isMajorTour = ['wsop', 'wpt', 'mspt', 'rungood'].includes(String(tpl.tour || '').toLowerCase());
-    const blindStructure = reconcileColorUpBreaks(
+    const blindStructure = withScheduledBreaks(reconcileColorUpBreaks(
         (Array.isArray(tpl.blind_structure) ? tpl.blind_structure : []).map((row) => {
             if (row.is_break) return { ...row };
             return attachLimitStudFields(row, gv);
         })
-    );
+    ));
 
     return {
         ...tpl,

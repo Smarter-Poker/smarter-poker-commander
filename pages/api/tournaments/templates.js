@@ -6,7 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { structureRejection, normalizeStructure } from '../../../src/lib/commander/structureValidation';
+import { structureRejection, normalizeStructure, withScheduledBreaks } from '../../../src/lib/commander/structureValidation';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
@@ -413,7 +413,7 @@ async function createTemplate(req, res, staff) {
                 const { data: savedTpl, error: updErr } = await getSupabase()
                     .from('commander_tournament_templates')
                     .update({
-                        blind_structure: tunedLevels,
+                        blind_structure: withScheduledBreaks(tunedLevels),
                         settings: {
                             ...prevSettings,
                             template_version: nextVersion,
@@ -751,7 +751,7 @@ async function createTemplate(req, res, staff) {
                 buyin_amount: parsedBuyin,
                 buyin_fee: parsedFee,
                 starting_chips: startingChipsNum,
-                blind_structure: normalizedLevels,
+                blind_structure: withScheduledBreaks(normalizedLevels),
                 break_schedule: [],
                 payout_structure: Array.isArray(req.body?.payout_structure) ? req.body.payout_structure : [],
                 late_registration_levels: lateRegNum,
@@ -897,7 +897,7 @@ async function createTemplate(req, res, staff) {
                     buyin_amount: sourceTemplate.buyin_amount ?? 0,
                     buyin_fee: sourceTemplate.buyin_fee ?? 0,
                     starting_chips: sourceTemplate.starting_chips ?? 20000,
-                    blind_structure: sourceTemplate.blind_structure || [],
+                    blind_structure: withScheduledBreaks(sourceTemplate.blind_structure),
                     break_schedule: sourceTemplate.break_schedule || [],
                     payout_structure: sourceTemplate.payout_structure || [],
                     late_registration_levels: sourceTemplate.late_registration_levels ?? 6,
@@ -1018,7 +1018,7 @@ async function createTemplate(req, res, staff) {
                     buyin_amount: Number(tpl.buyin_amount) || 0,
                     buyin_fee: Number(tpl.buyin_fee) || 0,
                     starting_chips: Number(tpl.starting_chips) || 20000,
-                    blind_structure: Array.isArray(tpl.blind_structure) ? normalizeStructure(tpl.blind_structure) : [],
+                    blind_structure: Array.isArray(tpl.blind_structure) ? withScheduledBreaks(normalizeStructure(tpl.blind_structure)) : [],
                     break_schedule: tpl.break_schedule || [],
                     payout_structure: tpl.payout_structure || [],
                     late_registration_levels: tpl.late_registration_levels ?? 6,
@@ -1094,7 +1094,7 @@ async function createTemplate(req, res, staff) {
                 buyin_amount: tournament.buyin_amount ?? 0,
                 buyin_fee: tournament.buyin_fee ?? 0,
                 starting_chips: tournament.starting_chips,
-                blind_structure: tournament.blind_structure,
+                blind_structure: withScheduledBreaks(tournament.blind_structure),
                 break_schedule: tournament.break_schedule,
                 payout_structure: tournament.payout_structure,
                 late_registration_levels: tournament.late_registration_levels,
@@ -1145,7 +1145,7 @@ async function createTemplate(req, res, staff) {
             if (blindErr) {
                 return res.status(400).json({ success: false, error: blindErr });
             }
-            normalizedBlinds = normalizeStructure(blind_structure);
+            normalizedBlinds = withScheduledBreaks(normalizeStructure(blind_structure));
         }
 
         const cleanSettings = (settings && typeof settings === 'object') ? { ...settings } : {};

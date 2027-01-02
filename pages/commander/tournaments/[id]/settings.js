@@ -303,6 +303,7 @@ const STRUCTURE_TEMPLATES = {
       { small_blind: 100000, big_blind: 200000, ante: 200000, duration: 30 },
       { small_blind: 150000, big_blind: 300000, ante: 300000, duration: 30 },
       { small_blind: 200000, big_blind: 400000, ante: 400000, duration: 30 },
+      { is_break: true, duration: 20 },
       { small_blind: 250000, big_blind: 500000, ante: 500000, duration: 30 },
       { small_blind: 300000, big_blind: 600000, ante: 600000, duration: 30 },
     ],

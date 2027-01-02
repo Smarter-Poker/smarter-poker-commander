@@ -7,7 +7,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { structureRejection, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
+import { structureRejection, normalizeStructure, withScheduledBreaks } from '../../../../src/lib/commander/structureValidation';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -226,7 +226,7 @@ async function updateTemplate(req, res, id, staff) {
                 ...(snap.buyin_amount !== undefined ? { buyin_amount: snap.buyin_amount } : {}),
                 ...(snap.buyin_fee !== undefined ? { buyin_fee: snap.buyin_fee } : {}),
                 ...(snap.starting_chips !== undefined ? { starting_chips: snap.starting_chips } : {}),
-                ...(snap.blind_structure !== undefined ? { blind_structure: snap.blind_structure } : {}),
+                ...(snap.blind_structure !== undefined ? { blind_structure: withScheduledBreaks(snap.blind_structure) } : {}),
                 settings: {
                     ...restoredSettings,
                     template_version: prevVersion + 1,
@@ -282,7 +282,7 @@ async function updateTemplate(req, res, id, staff) {
             if (blindErr) {
                 return res.status(400).json({ success: false, error: blindErr });
             }
-            updates.blind_structure = normalizeStructure(updates.blind_structure);
+            updates.blind_structure = withScheduledBreaks(normalizeStructure(updates.blind_structure));
         }
 
         // A template must never carry live clock state.
