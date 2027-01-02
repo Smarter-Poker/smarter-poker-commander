@@ -11,6 +11,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isClubJaqkDemoStaff } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 /**
  * Claim codes (2026-12-08, F2.9). A code links whoever redeems it to a staff
@@ -77,6 +78,14 @@ export default async function handler(req, res) {
           success: false,
           code: 'OVERRIDE_NOT_PERMITTED',
           error: 'Temporary Override Sessions Cannot Issue Staff Claim Codes',
+        });
+      }
+      if (isClubJaqkDemoStaff(authResult.staff)) {
+        return res.status(403).json({
+          success: false,
+          demo_protected: true,
+          code: 'DEMO_PROTECTED',
+          error: 'Staff Account Claim Codes Are Disabled In Club JAQK Sample Mode',
         });
       }
 

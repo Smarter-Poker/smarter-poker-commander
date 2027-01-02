@@ -48,6 +48,21 @@ import { SatinButton, SatinDialog } from '../../../src/components/commander/shar
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
 import { useIdlePrivacyClear } from '../../../src/lib/commander/useIdlePrivacyClear';
 
+function isJaqkDemoPlayerSession() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = getStaffSession();
+    if (!raw) return false;
+    const staff = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!staff || Number(staff.venue_id) !== 1996) return false;
+    const email = String(staff.email || '').toLowerCase();
+    if (email === 'daniel@bekavactrading.com') return false;
+    return Boolean(staff.is_demo === true || email === 'demo@clubjaqk.com' || window.localStorage?.getItem('commander_demo_mode') === 'jaqk');
+  } catch {
+    return false;
+  }
+}
+
 const PlayerTableLeaguesDrawer = dynamic(
   () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
   { ssr: false }
@@ -404,7 +419,12 @@ function PlayerTable() {
   const fetchDataRef = useRef(null);
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
-    const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || '';
+    const isDemoSession = isJaqkDemoPlayerSession();
+    if (isDemoSession) {
+      isRevokedRef.current = false;
+      clearDeviceCredential('1996', tableNumber);
+    }
+    const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || (isDemoSession ? '1996' : '');
     if (isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) {
       setLoading(false);
       return;
@@ -420,14 +440,18 @@ function PlayerTable() {
       const baseUrl = `/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`;
       const liveTelemetry = telemetryRef.current;
       const url = liveTelemetry ? appendTelemetryQueryParams(baseUrl, liveTelemetry) : baseUrl;
-      const telemetryHeaders = liveTelemetry ? buildTelemetryHeaders(liveTelemetry) : {};
+      const demoStaffHdr = isDemoSession ? getStaffSession() : '';
+      const telemetryHeaders = {
+        ...(liveTelemetry ? buildTelemetryHeaders(liveTelemetry) : {}),
+        ...(demoStaffHdr ? { 'x-staff-session': demoStaffHdr } : {}),
+      };
       // A paired tablet proves its room and table with its device credential;
       // an unpaired one gets the minimized view.
       const guardedFetch = createGuardedTabletFetch({
         venueId: vid,
         tableNumber,
         onRevoked: (_status, revJson) => {
-          if (!currentEpoch(epoch)) return;
+          if (!currentEpoch(epoch) || isDemoSession) return;
           wipeLocalPlayerStateRef.current?.({
             reason: extractErr(revJson, 'Tablet Unpaired - Scan Or Enter Manager PIN'),
           });
@@ -569,7 +593,7 @@ function PlayerTable() {
   // Pair this tablet silently when the browser already holds a staff session for this room.
   // Never override an explicit `?pair=` redemption flow (valid or failed).
   useEffect(() => {
-    if (!router.isReady || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
+    if (!router.isReady || isJaqkDemoPlayerSession() || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
     if (isRevokedRef.current || getDeviceCredential(effectiveVenueId, tableNumber)) return undefined;
     const epoch = pairingEpoch.current;
     const staffSess = getStaffSession();
@@ -743,6 +767,7 @@ function PlayerTable() {
                 if (disposed) return;
                 const evt = String(payload?.event_type || payload?.reason || '');
                 if (evt === 'device_revoked') {
+                  if (isJaqkDemoPlayerSession()) return;
                   const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
                   if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
                   wipeLocalPlayerStateRef.current?.({
@@ -964,9 +989,13 @@ function PlayerTable() {
           });
         },
       });
+      const demoStaffHdr = isJaqkDemoPlayerSession() ? getStaffSession() : '';
       const res = await guardedFetch('/api/commander/services/request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(demoStaffHdr ? { 'x-staff-session': demoStaffHdr } : {}),
+        },
         body: JSON.stringify({
           venue_id: effectiveVenueId,
           table_number: parseInt(tableNumber, 10),

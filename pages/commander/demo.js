@@ -324,8 +324,11 @@ export default function ClubJaqkDemoLauncherPage() {
     }
   }, [router.isReady, router.query]);
 
-  // Fetch live floor snapshot for display cards
+  // Fetch live floor snapshot for display cards (skipped during ?fast=1 instant redirect to cut pre-launch overhead)
   useEffect(() => {
+    if (router.isReady && router.query.fast === '1' && router.query.manual !== '1') {
+      return undefined;
+    }
     let cancelled = false;
     async function fetchFloorStatus() {
       try {
@@ -509,7 +512,28 @@ export default function ClubJaqkDemoLauncherPage() {
     handleLaunch();
   }, [router.isReady, router.query.manual, handleLaunch]);
 
+  const isFastDirectLaunch = Boolean(router.query.fast === '1' && router.query.manual !== '1' && !error);
   const liveTourney = floor.liveTournament || DEFAULT_FLOOR_SNAPSHOT.liveTournament;
+
+  if (isFastDirectLaunch) {
+    return (
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex items-center justify-center px-4">
+        <SEOHead
+          title="Club Commander 24/7 Live Sample - Club JAQK"
+          description="Opening Club JAQK 24/7 Live Sample Poker Room."
+          noindex={true}
+        />
+        <main className="w-full max-w-md rounded-2xl border border-[#445E77] bg-[#0A1829] p-6 text-center shadow-2xl space-y-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#1054AE]/50 bg-[#1054AE]/15 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+            <span className="h-2 w-2 rounded-full bg-[#1054AE] animate-pulse" aria-hidden="true" />
+            <span>Club JAQK 24/7 Live Sample</span>
+          </div>
+          <h1 className="text-xl font-extrabold text-white">Opening Live Sample Floor</h1>
+          <p className="text-sm text-[#BDD0E2]" role="status" aria-live="polite">{statusMessage}</p>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between px-4 py-8 sm:px-6 lg:px-8">

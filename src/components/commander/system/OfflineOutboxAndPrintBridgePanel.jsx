@@ -44,6 +44,7 @@ import {
   LAN_BRIDGE_BASE_URL,
   getSavedLanBridgeConfig,
 } from '../../../lib/commander/lanPrintClient';
+import { isClubJaqkDemoBrowserSession } from '../../../lib/commander/clubJaqkDemoSession';
 
 const BRIDGE_HEALTH_URL = `${LAN_BRIDGE_BASE_URL}/health`;
 
@@ -89,6 +90,14 @@ function detectHardwareSupport() {
 }
 
 export async function probePrintBridgePrecheck(fetchImpl = typeof fetch === 'function' ? fetch : null) {
+  if (typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    return {
+      online: false,
+      paired: false,
+      version: '',
+      note: 'Sample Sandbox Virtual Print Preview Active. Browser Print & Cloud Queue Remain Ready.',
+    };
+  }
   if (!fetchImpl) {
     return {
       online: false,

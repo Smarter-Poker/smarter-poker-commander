@@ -166,13 +166,20 @@ async function handlePatch(req, res, id) {
         || isClubJaqkDemoEmail(target.email)
         || isClubJaqkDemoStaff(target)
       );
-    if (targetIsProtectedJaqkIdentity && isClubJaqkDemoStaff(authResult.staff)) {
+    if (
+      isClubJaqkDemoStaff(authResult.staff)
+      && (
+        targetIsProtectedJaqkIdentity
+        || req.body?.is_active === false
+        || String(req.body?.action || '').trim().toLowerCase() === 'rotate_badge_qr'
+      )
+    ) {
       return res.status(403).json({
         success: false,
         demo_protected: true,
         error: {
           code: 'DEMO_PROTECTED',
-          message: 'Protected Account Cannot Be Modified Or Deactivated In Club JAQK Demo Mode',
+          message: 'Protected Sample Staff Credentials And Active Floor Roster Cannot Be Deactivated Or Rotated In Club JAQK Sample Mode',
         },
       });
     }
@@ -734,13 +741,13 @@ async function handleDelete(req, res, id) {
         || isClubJaqkDemoEmail(target.email)
         || isClubJaqkDemoStaff(target)
       );
-    if (targetIsProtectedJaqkIdentity && isClubJaqkDemoStaff(authResult.staff)) {
+    if (isClubJaqkDemoStaff(authResult.staff)) {
       return res.status(403).json({
         success: false,
         demo_protected: true,
         error: {
           code: 'DEMO_PROTECTED',
-          message: 'Protected Account Cannot Be Modified Or Deactivated In Club JAQK Demo Mode',
+          message: 'Active Sample Floor Staff Cannot Be Deleted Or Deactivated In Club JAQK Sample Mode',
         },
       });
     }

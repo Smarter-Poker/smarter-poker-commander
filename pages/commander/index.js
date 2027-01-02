@@ -324,7 +324,10 @@ export default function CommanderLanding() {
               <Link href="/commander/docs" className="text-[#BDD0E2] hover:text-white whitespace-nowrap">Docs</Link>
             </div>
             <div className="flex items-center gap-3">
-              <Link href="/commander/login" className="text-sm text-[#BDD0E2] hover:text-white font-medium">
+              <Link href="/commander/demo?fast=1" className="text-sm text-[#F2F7FF] hover:text-white font-semibold whitespace-nowrap">
+                Live Sample Room
+              </Link>
+              <Link href="/commander/login" className="text-sm text-[#BDD0E2] hover:text-white font-medium whitespace-nowrap">
                 Staff Login
               </Link>
               <button type="button" onClick={handleGetStarted} className="cmd-btn cmd-btn-primary text-sm">
@@ -385,12 +388,19 @@ export default function CommanderLanding() {
               {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Get Started - First Month $1'}
               <ArrowRight size={20} aria-hidden="true" />
             </button>
+            <Link
+              href="/commander/demo?fast=1"
+              className={entryStyles.secondaryAction}
+            >
+              <Play size={20} aria-hidden="true" />
+              Explore Live Sample Room (Club JAQK 24/7)
+            </Link>
             <button
               type="button"
               onClick={() => setShowDemo(true)}
               className={entryStyles.secondaryAction}
             >
-              <Play size={20} aria-hidden="true" />
+              <Monitor size={20} aria-hidden="true" />
               Interactive Walkthrough
             </button>
           </div>

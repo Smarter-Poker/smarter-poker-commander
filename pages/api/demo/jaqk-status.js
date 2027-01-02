@@ -63,6 +63,8 @@ export default async function handler(req, res) {
       { data: waitlistRows, error: wlErr },
       { data: tourneys, error: tourneyErr },
       { data: occupiedSeats, error: seatsErr },
+      { data: highHands, error: hhErr },
+      { data: openClocks, error: clockErr },
     ] = await Promise.all([
       db
         .from('commander_games')
@@ -87,16 +89,43 @@ export default async function handler(req, res) {
         .eq('venue_id', JAQK_VENUE_ID)
         .eq('status', 'occupied')
         .limit(120),
+      db
+        .from('commander_high_hands')
+        .select('id, created_at')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .eq('status', 'verified')
+        .order('created_at', { ascending: false })
+        .limit(3),
+      db
+        .from('commander_time_clock')
+        .select('id, clock_in')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .is('clock_out', null)
+        .limit(20),
     ]);
 
     if (cashErr) console.warn('[demo/jaqk-status] games lookup warning:', cashErr.message || cashErr);
     if (wlErr) console.warn('[demo/jaqk-status] waitlist lookup warning:', wlErr.message || wlErr);
     if (tourneyErr) console.warn('[demo/jaqk-status] tournaments lookup warning:', tourneyErr.message || tourneyErr);
     if (seatsErr) console.warn('[demo/jaqk-status] seats lookup warning:', seatsErr.message || seatsErr);
+    if (hhErr) console.warn('[demo/jaqk-status] high_hands lookup warning:', hhErr.message || hhErr);
+    if (clockErr) console.warn('[demo/jaqk-status] time_clock lookup warning:', clockErr.message || clockErr);
 
     const runningCashList = Array.isArray(cashGames) ? cashGames : [];
     const activeWaitlistList = Array.isArray(waitlistRows) ? waitlistRows : [];
     const occupiedCashSeatsCount = Array.isArray(occupiedSeats) ? occupiedSeats.length : 0;
+    const hhList = Array.isArray(highHands) ? highHands : [];
+    const openClockList = Array.isArray(openClocks) ? openClocks : [];
+    const latestHhMs = hhList[0]?.created_at ? Date.parse(hhList[0].created_at) : NaN;
+    const secondaryStale =
+      hhList.length === 0
+      || !Number.isFinite(latestHhMs)
+      || nowMs - latestHhMs > 30 * 60 * 1000
+      || openClockList.length < 4
+      || openClockList.some((c) => {
+        const ms = Date.parse(c?.clock_in || '');
+        return !Number.isFinite(ms) || nowMs - ms > 12 * 3600 * 1000;
+      });
     const tourneyList = await withChipsIssued(db, Array.isArray(tourneys) ? tourneys : []);
     const runningTourneys = tourneyList.filter((t) => t.status === 'running');
     const runningTourney =
@@ -110,6 +139,7 @@ export default async function handler(req, res) {
       !runningTourney
       || runningTourneys.length < 2
       || occupiedCashSeatsCount < 30
+      || secondaryStale
       || !Number.isFinite(updatedMs)
       || nowMs - updatedMs > STALE_HEARTBEAT_MS;
 

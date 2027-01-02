@@ -17,6 +17,7 @@ import {
   invalidateDeviceRevocationCache,
   pruneRevokedDeviceIds,
 } from '../../../src/lib/commander/deviceCredential';
+import { isClubJaqkDemoStaff } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 const MAX_DEVICES_PER_VENUE = 150;
 
@@ -100,6 +101,17 @@ export default async function handler(req, res) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const rawAction = String(body.action || '').trim().toLowerCase();
     const action = rawAction || ((body.device_id || body.table_number !== undefined) ? 'revoke' : '');
+    if (isClubJaqkDemoStaff(staff) && action === 'revoke') {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Remote Tablet Kill-Switch Is Locked On The Shared 24/7 Club JAQK Sample Floor',
+        },
+      });
+    }
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const actorName = staff.display_name || staff.name || 'Manager';

@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import { isClubJaqkDemoStaff } from '../../../src/lib/commander/clubJaqkDemo24x7';
 import {
   WEBAUTHN_PURPOSES,
   mintWebAuthnChallenge,
@@ -110,6 +111,16 @@ export default async function handler(req, res) {
     // POST actions: challenge | register | verify | revoke
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || '').trim().toLowerCase();
+    if (isClubJaqkDemoStaff(staff) && (action === 'register' || action === 'revoke' || (action === 'challenge' && String(body.purpose || '').trim().toLowerCase() === 'register'))) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: {
+          code: 'DEMO_PROTECTED',
+          message: 'Hardware Passkey Enrollment Is Disabled On The Shared Club JAQK Sample Account',
+        },
+      });
+    }
     const { rpId, allowedOrigins } = resolveExpectedWebAuthnContext(req, {
       expectedRpId: body.rp_id,
       expectedOrigin: body.expected_origin,

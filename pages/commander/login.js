@@ -401,6 +401,7 @@ export default function CommanderLogin() {
               localStorage.removeItem('commander_kiosk_venue');
               localStorage.setItem('commander_demo_mode', 'jaqk');
               localStorage.setItem('commander_active_venue_id', '1996');
+              localStorage.setItem('club_page_popup_dismissed', new Date().toISOString());
             } catch { /* ignore storage restrictions */ }
           }
           // A healthy staff session is only reusable when it belongs to THIS
@@ -481,7 +482,7 @@ export default function CommanderLogin() {
       // replace the visitor's own Smarter.Poker login. Its page opens it.
       if (email.trim().toLowerCase() === 'demo@clubjaqk.com') {
         const { demoUrlOffPlayerSite } = await import('../../src/lib/commander/clubJaqkDemoProspect');
-        const offPlayerSite = demoUrlOffPlayerSite({ hostname: window.location.hostname });
+        const offPlayerSite = demoUrlOffPlayerSite({ hostname: window.location.hostname, search: '?fast=1' });
         if (offPlayerSite) {
           window.location.href = offPlayerSite;
           return;
@@ -510,6 +511,7 @@ export default function CommanderLogin() {
           localStorage.removeItem('commander_kiosk_venue');
           localStorage.setItem('commander_demo_mode', 'jaqk');
           localStorage.setItem('commander_active_venue_id', '1996');
+          localStorage.setItem('club_page_popup_dismissed', new Date().toISOString());
         } catch {
           /* ignore storage restrictions */
         }
@@ -772,7 +774,7 @@ export default function CommanderLogin() {
                   {showPassword ? (
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><path d="m1 1 22 22" /></svg>
                   ) : (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8-4 8-11 8-11-8-11-8Z" /><circle cx="12" cy="12" r="3" /></svg>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" /><circle cx="12" cy="12" r="3" /></svg>
                   )}
                 </button>
               </div>
@@ -812,9 +814,13 @@ export default function CommanderLogin() {
           </form>
 
           <div className={entryStyles.formLinks}>
-            <p className={entryStyles.smallPrint}>New To Club Commander?</p>
-            <Link href="/commander/register" className={entryStyles.textLink} title="Sign Up">
-              Create Your Commander Account
+            <Link
+              href="/commander/demo?fast=1"
+              className={entryStyles.secondaryAction}
+              title="Explore Live Sample Room (Club JAQK 24/7)"
+            >
+              <PlayIcon />
+              <span>Explore Live Sample Room (Club JAQK 24/7)</span>
             </Link>
             <button
               type="button"
@@ -823,6 +829,10 @@ export default function CommanderLogin() {
             >
               Staff Quick-PIN Login
             </button>
+            <p className={entryStyles.smallPrint}>New To Club Commander?</p>
+            <Link href="/commander/register" className={entryStyles.textLink} title="Sign Up">
+              Create Your Commander Account
+            </Link>
           </div>
         </section>
       </CommanderEntryShell>
@@ -834,41 +844,6 @@ export default function CommanderLogin() {
           onClose={() => setActiveAuthModal(null)}
         />
       )}
-
-      <div
-        style={{
-          position: 'fixed',
-          bottom: '16px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 25,
-          maxWidth: 'calc(100vw - 24px)',
-        }}
-      >
-        <Link
-          href="/commander/demo"
-          title="Try 24/7 Live Sample Floor (Club JAQK)"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            minHeight: '44px',
-            padding: '8px 18px',
-            borderRadius: '9999px',
-            background: 'linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(7, 11, 20, 0.98) 100%)',
-            border: '1px solid rgba(37, 99, 235, 0.55)',
-            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.55)',
-            color: '#E2E8F0',
-            fontSize: '13px',
-            fontWeight: 700,
-            textDecoration: 'none',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          <PlayIcon />
-          <span>Try 24/7 Live Sample Floor (Club JAQK)</span>
-        </Link>
-      </div>
     </>
   );
 }

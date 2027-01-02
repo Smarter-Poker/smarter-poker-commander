@@ -292,18 +292,24 @@ export default function CloseDayStep3BlindCount({ ctx }) {
     printZReport,
     printThermalZTape,
     router,
+    isDemoSession,
   } = ctx;
 
   if (step === 4) {
+    const isDryRunResult = Boolean(isDemoSession || lastClose?.dry_run);
     return (
       <div className="py-8 text-center space-y-6">
         <div className="w-20 h-20 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto">
           <CheckCircle2 className="w-10 h-10 text-[#F2F7FF]" />
         </div>
         <div>
-          <h2 className="text-2xl font-bold text-white mb-1">Business Day Closed</h2>
+          <h2 className="text-2xl font-bold text-white mb-1">
+            {isDryRunResult ? 'Sample Dry-Run Z-Report Generated' : 'Business Day Closed'}
+          </h2>
           <p className="text-sm text-[#BDD0E2]">
-            {todayKey ? formatDateKey(todayKey, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} Has Been Locked And The Room Is Set To Closed.
+            {isDryRunResult
+              ? '24/7 Live Sample Floor Remains Open. Cash Games, Tournaments, And Waitlist Continue Uninterrupted.'
+              : `${todayKey ? formatDateKey(todayKey, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} Has Been Locked And The Room Is Set To Closed.`}
           </p>
         </div>
 

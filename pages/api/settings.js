@@ -1588,6 +1588,29 @@ export default async function handler(req, res) {
             && (typeof req.query.venue_id !== 'string' || req.query.venue_id !== String(staff.venue_id))) {
           return res.status(409).json({ success: false, error: 'Club Changed. Reload Before Saving' });
         }
+        if (isClubJaqkDemoStaff(staff)) {
+          if (updates.room_open === false || updates.hard_stop_enabled === true || updates.security_gate_enabled === true) {
+            return res.status(403).json({
+              success: false,
+              demo_protected: true,
+              error: 'Room Shutdown And Security Gate Lockout Are Disabled In 24/7 Sample Mode',
+            });
+          }
+          if (
+            updates.kiosk_exit_pin !== undefined
+            || updates.club_code !== undefined
+            || updates.twilio_phone_number !== undefined
+            || updates.owner_report_emails !== undefined
+            || updates.audit_anchor_email !== undefined
+            || updates.scheduled_reports !== undefined
+          ) {
+            return res.status(403).json({
+              success: false,
+              demo_protected: true,
+              error: 'Shared Sample PINs, Club Codes, And External Messaging Channels Are Locked In Sample Mode',
+            });
+          }
+        }
         const validationError = validateSettingsPayload(updates);
         if (validationError) {
           return res.status(400).json({ success: false, error: validationError });

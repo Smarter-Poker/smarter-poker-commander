@@ -3,6 +3,7 @@ import { Loader2, Search } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import { classifyHardwareScan } from '../../../lib/commander/hardwareWedge';
+import { JAQK_SAMPLE_PLAYER_CARDS, isClubJaqkDemoBrowserSession } from '../../../lib/commander/clubJaqkDemoSession';
 import { memberSearchRefusal } from './cashierRegistrationRules';
 import dlg from './CashierDialogs.module.css';
 
@@ -27,6 +28,24 @@ export default function CashierPlayerLookup({
           {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
         </SatinButton>
       </form>
+      {typeof window !== 'undefined' && isClubJaqkDemoBrowserSession() && (
+        <div data-testid="jaqk-sample-card-picker-cashier-lookup" className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-2.5 space-y-1.5">
+          <p className="text-[11px] font-bold text-slate-300">1-Tap Sample Player Card:</p>
+          <div className="flex flex-wrap gap-2">
+            {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card) => (
+              <SatinButton
+                key={card.code}
+                variant="secondary"
+                size="sm"
+                onClick={() => lookupByCode(card.code)}
+                className="min-h-[44px] px-3 text-xs font-semibold"
+              >
+                {card.label} ({card.cardNumber})
+              </SatinButton>
+            ))}
+          </div>
+        </div>
+      )}
       {showNameSearch && <div className={dlg.group} data-testid="cashier-seat-tourn-find-by-name">
         <label htmlFor="cashier-seat-tourn-name-search" className={dlg.labelPlain}>
           Find By Name Or Phone

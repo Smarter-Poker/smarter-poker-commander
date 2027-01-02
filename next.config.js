@@ -369,6 +369,20 @@ const nextConfig = {
         source: '/(.*)',
         headers: globalSecurityHeaders,
       },
+      {
+        source: '/_next/static/:path*',
+        headers: [
+          { key: 'Access-Control-Allow-Origin', value: 'https://smarter.poker' },
+          { key: 'Vary', value: 'Origin' },
+        ],
+      },
+      {
+        source: '/fonts/:path*',
+        headers: [
+          { key: 'Access-Control-Allow-Origin', value: 'https://smarter.poker' },
+          { key: 'Vary', value: 'Origin' },
+        ],
+      },
       ...allowedCrossOriginRules,
       // Content-hashed immutable global header atlases and prebuilt WASM/OCR
       // assets (cached aggressively on both commander.smarter.poker and proxied

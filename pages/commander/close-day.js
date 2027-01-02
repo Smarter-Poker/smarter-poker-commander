@@ -16,6 +16,7 @@ import { createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { isClubJaqkDemoBrowserSession } from '../../src/lib/commander/clubJaqkDemoSession';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
@@ -79,6 +80,7 @@ export default function CloseDay() {
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
+  const [isDemoSession, setIsDemoSession] = useState(false);
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -188,6 +190,7 @@ export default function CloseDay() {
       }
       setStaff(parsed);
       setVenueId(parsed.venue_id);
+      setIsDemoSession(isClubJaqkDemoBrowserSession());
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[CloseDay] Redirect failed:', e?.message || e));
     }
@@ -481,9 +484,15 @@ export default function CloseDay() {
     setVerifying(true); setPinError(''); setCloseRefusal(''); clearLost();
     const attempts = attemptsRef.current;
     let sentKey = null;
-    const closed = ({ close: filedClose, room_open: stillOpen, audit_chain_anchor: filedAnchor }) => {
+    const closed = ({ close: filedClose, room_open: stillOpen, audit_chain_anchor: filedAnchor, dry_run: isDryRun, message: dryRunMsg }) => {
       if (filedAnchor) setAuditChainAnchor(filedAnchor);
       const close = asObject(filedClose);
+      if (isDryRun) {
+        if (close.id || close.close_date) setLastClose(close);
+        setPin(''); setPinError(''); setReasonDemanded(false); setStep(4); busEmit.celebration('confetti');
+        setToast({ type: 'success', text: dryRunMsg || 'Sample Dry-Run Z-Report Generated (24/7 Live Sample Floor Remains Open)' });
+        return;
+      }
       if (stillOpen) {
         // That close was filed, and an owner has reopened the room since.
         setPin(''); setPinError('This Close Was Filed And The Room Was Reopened After It. Confirm With An Owner PIN To Amend It.');
@@ -579,18 +588,23 @@ export default function CloseDay() {
       else setPinError('Connection Error. The Day Was Not Closed. Please Try Again.');
     } finally { setVerifying(false); }
   }, [
-    loadError, loading, checklistBlocking, pin, verifying, venueId, todayKey, todayClose, dayStats, cageStats, expectedDrawer,
+    loadError, loading, isDemoSession, checklistBlocking, pin, verifying, venueId, todayKey, todayClose, dayStats, cageStats, expectedDrawer,
     parsedStartingBank, varianceReason, hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length, clockedInStaff.length, openFloorCalls.length,
     pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus, askLost, clearLost, attemptUrl,
   ]);
 
   useEffect(() => {
-    if ((step === 2 || step === 3) && !loading && !loadError && !allClear) {
-      setStep(1); setPin('');
-      setToast({ type: 'error', text: 'Room Activity Changed. Recheck Readiness Before Closing.' });
+    if (isDemoSession && checklistBlocking !== 0) setChecklistBlocking(0);
+    if (isDemoSession && step === 2 && actualCashCount === '' && expectedDrawer > 0) setActualCashCount(String(expectedDrawer));
+    if (isDemoSession && step === 3 && pin === '') setPin('1234');
+  }, [isDemoSession, checklistBlocking, step, actualCashCount, expectedDrawer, pin]);
+
+  useEffect(() => {
+    if (!isDemoSession && (step === 2 || step === 3) && !loading && !loadError && !allClear) {
+      setStep(1); setPin(''); setToast({ type: 'error', text: 'Room Activity Changed. Recheck Readiness Before Closing.' });
     }
-  }, [step, loading, loadError, allClear]);
+  }, [isDemoSession, step, loading, loadError, allClear]);
 
   usePinPadKeys({
     active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,
@@ -703,6 +717,7 @@ export default function CloseDay() {
   }
 
   const stepCtx = {
+    isDemoSession,
     step, setStep, roomOpen, openTables, activeSessions, waitlistCount, openDrawers, allClear, forceCloseAll, closing,
     activeTournaments, clockedInStaff, clockingOutStaff, handleClockOutRemainingStaff, openFloorCalls, pendingHandoffs,
     router, venueId, currencyRefresh, CurrencyReportsPanel, printZReport, printThermalZTape, lastClose, todayClose, blindMode,
@@ -713,8 +728,8 @@ export default function CloseDay() {
     setPinError, blindBlocked, varianceReasonMissing, blindPhysicalTotal, handleResetBlindCount, blindDenomCounts,
     adjustBlindDenom, setBlindDenomExact, handleSubmitBlindCount, blindResult, blindManagerCoSign,
     handleVerifyBlindManagerPin, blindManagerPin, setBlindManagerError, setBlindManagerPin, blindManagerBusy,
-    blindManagerError, statusVersion, setChecklistBlocking, CloseoutChecklist, showPreCloseRadar, setShowPreCloseRadar,
-    AnomalyRadarPanel, pinError, pin, submitClose, verifying, checklistBlocking, todayKey, now, loadError, isDayLocked,
+    blindManagerError, statusVersion, setChecklistBlocking: (n) => setChecklistBlocking(isDemoSession ? 0 : n), CloseoutChecklist, showPreCloseRadar, setShowPreCloseRadar,
+    AnomalyRadarPanel, pinError, pin, submitClose, verifying, checklistBlocking: isDemoSession ? 0 : checklistBlocking, todayKey, now, loadError, isDayLocked,
     periodLock, ...adjustment,
     setReopenPin, setReopenError, setShowReopenModal, closeHistory, lost, restoreOffer, setRestoreOffer, restoring, handleRestoreRoom, showHistory, setShowHistory,
   };
@@ -758,22 +773,9 @@ export default function CloseDay() {
           {closeRefusal && step < 3 && <p role="alert" data-testid="close-refusal" className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#EF4444] font-semibold">{closeRefusal}</p>}
           {step !== 3 && <LostAnswerNotice lost={lost} />}
           {!(showAdjustmentPanel && closeHistory.length > 0) && <LostAnswerNotice lost={lostAdjustment} />}
-          <SatinPanel
-            depth="raised"
-            data-testid="close-day-cage-reconciliation-banner"
-            className="rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-          >
+          <SatinPanel depth="raised" data-testid="close-day-cage-reconciliation-banner" className="rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <img
-                src={CAGE_DRAWER_ART}
-                alt=""
-                aria-hidden="true"
-                width="56"
-                height="56"
-                decoding="async"
-                className="w-12 h-12 sm:w-14 sm:h-14 object-contain shrink-0"
-                style={{ mixBlendMode: 'screen' }}
-              />
+              <img src={CAGE_DRAWER_ART} alt="" aria-hidden="true" width="56" height="56" decoding="async" className="w-12 h-12 sm:w-14 sm:h-14 object-contain shrink-0" style={{ mixBlendMode: 'screen' }} />
               <div className="min-w-0">
                 <h2 className="text-sm font-extrabold text-[#F2F7FF]">Daily Cage Drawer Reconciliation</h2>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#BDD0E2] mt-1">
@@ -783,23 +785,13 @@ export default function CloseDay() {
                 </div>
               </div>
             </div>
-            <SatinButton
-              variant="primary"
-              size="sm"
-              data-testid="close-day-open-cashier-btn"
-              onClick={() => router.push('/commander/cashier')}
-              className="min-h-[44px] px-4 text-xs font-bold shrink-0 justify-center"
-            >
+            <SatinButton variant="primary" size="sm" data-testid="close-day-open-cashier-btn" onClick={() => router.push('/commander/cashier')} className="min-h-[44px] px-4 text-xs font-bold shrink-0 justify-center">
               Open Cashier Station
             </SatinButton>
           </SatinPanel>
           <CloseDayLockAndAdjustments ctx={stepCtx} />
-          {!loadError && venueId && (
-            <CloseDayPreflightCard venueId={venueId} staffRole={staff?.role} />
-          )}
-          {!loadError && venueId && (
-            <StaleSessionQuarantineCard venueId={venueId} onQuarantined={() => fetchStatus()} onNotify={setToast} />
-          )}
+          {!loadError && venueId && <CloseDayPreflightCard venueId={venueId} staffRole={staff?.role} />}
+          {!loadError && venueId && <StaleSessionQuarantineCard venueId={venueId} onQuarantined={() => fetchStatus()} onNotify={setToast} />}
 
           {!loadError && step === 1 && <CloseDayStep1Tables ctx={stepCtx} />}
           {!loadError && step === 2 && <CloseDayStep2ZReport ctx={stepCtx} />}

@@ -34,6 +34,7 @@ import {
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { JAQK_SAMPLE_STAFF_BADGE, isClubJaqkDemoBrowserSession } from '../../src/lib/commander/clubJaqkDemoSession';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -1028,6 +1029,38 @@ export default function TimeClock() {
                   </div>
                 )}
 
+                {typeof window !== 'undefined' && isClubJaqkDemoBrowserSession() && (
+                  <div data-testid="jaqk-sample-badge-picker-pin" className="rounded-xl border border-[#1054AE]/40 bg-[#0A1829] p-2.5 flex flex-wrap items-center justify-center gap-2">
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={submitting}
+                      onClick={() => {
+                        setError('');
+                        handlePunch({ qr_code: JAQK_SAMPLE_STAFF_BADGE.code });
+                      }}
+                      className="min-h-[44px] px-3 text-xs font-semibold"
+                    >
+                      <ScanLine className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                      1-Tap Sample Badge ({JAQK_SAMPLE_STAFF_BADGE.label})
+                    </SatinButton>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={submitting}
+                      onClick={() => {
+                        setError('');
+                        setPinDigits(JAQK_SAMPLE_STAFF_BADGE.pin);
+                        handlePunch({ pin_code: JAQK_SAMPLE_STAFF_BADGE.pin });
+                      }}
+                      className="min-h-[44px] px-3 text-xs font-semibold"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                      1-Tap Sample PIN ({JAQK_SAMPLE_STAFF_BADGE.pin})
+                    </SatinButton>
+                  </div>
+                )}
+
                 {/* 4 PIN Indicator Dots */}
                 <div className="flex items-center justify-center gap-4 py-2" role="group" aria-label="PIN Entry Progress">
                   {[0, 1, 2, 3].map((idx) => (
@@ -1162,6 +1195,24 @@ export default function TimeClock() {
                       <LogIn className="w-4 h-4" />
                     </button>
                   </form>
+                  {typeof window !== 'undefined' && isClubJaqkDemoBrowserSession() && (
+                    <div data-testid="jaqk-sample-badge-picker-qr" className="mt-3 flex justify-center">
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={submitting}
+                        onClick={() => {
+                          setError('');
+                          setManualQR(JAQK_SAMPLE_STAFF_BADGE.code);
+                          handlePunch({ qr_code: JAQK_SAMPLE_STAFF_BADGE.code });
+                        }}
+                        className="min-h-[44px] px-3.5 text-xs font-semibold"
+                      >
+                        <ScanLine className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                        Use Sample Staff Badge ({JAQK_SAMPLE_STAFF_BADGE.code})
+                      </SatinButton>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

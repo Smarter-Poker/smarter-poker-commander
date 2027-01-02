@@ -28,6 +28,8 @@ import {
   JAQK_OUTREACH_TOKEN_RE,
   resolveJaqkDemoSurfaceKey,
   recordJaqkOutreachDemoEngagement,
+  checkClubJaqk24x7FloorFreshness,
+  computeLiveTournamentClockState,
   ensureClubJaqkDemoAccount,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
@@ -153,8 +155,17 @@ export default async function handler(req, res) {
     let ensured = useWarm ? _warmLaunchSnapshot.ensured : null;
     let floor = useWarm ? _warmLaunchSnapshot.floor : null;
     if (!useWarm) {
-      ensured = await ensureClubJaqkDemoAccount(adminSupabase);
-      floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
+      const fastCheck = await checkClubJaqk24x7FloorFreshness(adminSupabase, {
+        nowMs,
+        computeClockState: computeLiveTournamentClockState,
+      });
+      if (fastCheck?.fresh && fastCheck.ensured?.user?.id && fastCheck.floor) {
+        ensured = fastCheck.ensured;
+        floor = fastCheck.floor;
+      } else {
+        ensured = await ensureClubJaqkDemoAccount(adminSupabase);
+        floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase);
+      }
       if (canUseWarmLaunchCache() && ensured?.user?.id && floor) {
         _warmLaunchSnapshot = { at: Date.now(), ensured, floor };
       }

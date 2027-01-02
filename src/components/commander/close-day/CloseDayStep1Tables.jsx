@@ -17,6 +17,7 @@ import { AdvisoryItem, CheckItem } from './CloseDayWidgets';
 
 export default function CloseDayStep1Tables({ ctx }) {
   const {
+    isDemoSession,
     roomOpen,
     openTables,
     activeSessions,
@@ -151,14 +152,20 @@ export default function CloseDayStep1Tables({ ctx }) {
         )}
       </div>
 
+      {isDemoSession && !allClear && (
+        <div className="bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl p-3.5 text-xs text-[#F2F7FF] font-medium">
+          Sample Dry-Run Mode: Preview Full Z-Report, Cage Reconciliation, And Accounting Exports Without Closing The 24/7 Live Sample Floor.
+        </div>
+      )}
+
       <SatinButton
         variant="primary"
         size="lg"
         onClick={() => setStep(2)}
-        disabled={!allClear}
+        disabled={!allClear && !isDemoSession}
         className="w-full min-h-[52px] py-4 text-base font-semibold flex items-center justify-center gap-2"
       >
-        Next: Z-Report &amp; Reconciliation <ChevronRight className="w-5 h-5" />
+        {isDemoSession && !allClear ? 'Preview Sample Z-Report & Reconciliation' : 'Next: Z-Report & Reconciliation'} <ChevronRight className="w-5 h-5" />
       </SatinButton>
     </div>
   );
