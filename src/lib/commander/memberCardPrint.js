@@ -23,7 +23,7 @@
 import { getMemberCardQrPayload } from './memberCardQr';
 import { qrSymbol, qrImageUrl } from './qrSymbol';
 import { escapeHtml, autoPrintReceipt } from './receiptTemplates';
-import { isClubJaqkDemoBrowserSession } from './clubJaqkDemoSession';
+import { isClubJaqkDemoBrowserSession, dispatchJaqkVirtualPrintPreview } from './clubJaqkDemoSession';
 import {
   resolveEffectiveMemberPhoto,
   isDefaultHubAvatar,
@@ -470,6 +470,28 @@ export async function autoPrintMemberCard(member, options = {}) {
   // Practice: the card window goes on as if it printed, and the practice bar says it did not.
   if (typeof window !== 'undefined' && window.__cashierPractice) return { ...window.__cashierPractice.printOff(), error: '', printed: true, method: 'practice' };
   if (typeof window !== 'undefined' && isClubJaqkDemoBrowserSession()) {
+    const previewFormat = normalizeCardFormat(options.format, '80mm');
+    const previewTheme = resolveEffectiveCardTheme(
+      member,
+      normalizeCardThemePref(options.theme || member?.card_theme || 'dark'),
+    );
+    const previewHtml = buildMemberCardPrintHtml(member, {
+      venueName: options.venueName || member?.venue_name || member?.venue?.name || 'Club JAQK',
+      format: previewFormat,
+      theme: previewTheme,
+      density: normalizeCardDensity(options.density),
+      copies: 1,
+      ...(options.badgeLabel ? { badgeLabel: options.badgeLabel } : {}),
+      ...(options.earnedTierLabel ? { earnedTierLabel: options.earnedTierLabel } : {}),
+    });
+    if (previewHtml) {
+      dispatchJaqkVirtualPrintPreview({
+        kind: 'member_card',
+        title: options.title || (previewFormat === 'cr80' ? 'CR80 PVC Member Card' : 'Member Club Card'),
+        html: previewHtml,
+        format: previewFormat,
+      });
+    }
     return {
       printed: true,
       method: 'virtual-preview',

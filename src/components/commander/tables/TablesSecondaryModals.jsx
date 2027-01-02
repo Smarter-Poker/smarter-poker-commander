@@ -6,8 +6,22 @@
  * all Table Captain actions, floor navigation, and #SMARTERDESIGN contracts.
  */
 import { Trash2, Users, Play, Square, X, ExternalLink } from 'lucide-react';
-
+import InlineStyle from '../shared/InlineStyle';
 import TableToolLinks from './TableToolLinks';
+
+const C_BLUE = '#1054AE';
+const BG_BLUE = 'rgba(16, 84, 174,0.15)';
+export const DEFAULT_STATUS_COLORS = {
+  available: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Available' },
+  in_use: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'In Use' },
+  reserved: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Reserved' },
+  maintenance: { bg: 'rgba(239,68,68,0.15)', border: '#EF4444', text: '#EF4444', label: 'Maintenance' },
+};
+export const DEFAULT_PURPOSE_COLORS = {
+  cash_game: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Cash Game' },
+  tournament: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Tournament' },
+};
+const FADE_IN_CSS = '@keyframes fadeIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }';
 
 function formatDuration(startTime, nowMs) {
   const start = new Date(startTime).getTime();
@@ -225,38 +239,46 @@ export function IdleTableActionPanel({
 }
 
 export default function TablesSecondaryModals(props) {
+  const statusColors = props.statusColors || DEFAULT_STATUS_COLORS;
+  const purposeColors = props.purposeColors || DEFAULT_PURPOSE_COLORS;
   if (props.section === 'activePanel') {
     return (
-      <ActiveTableActionPanel
-        table={props.table}
-        game={props.game}
-        tNum={props.tNum}
-        occupiedCount={props.occupiedCount}
-        maxSeats={props.maxSeats}
-        nowMs={props.nowMs}
-        actionLoading={props.actionLoading}
-        statusColors={props.statusColors}
-        onCloseGame={props.onCloseGame}
-        onNavigateTableDetail={props.onNavigateTableDetail}
-        onNavigateDealerTablet={props.onNavigateDealerTablet}
-        onSetStatus={props.onSetStatus}
-      />
+      <>
+        <InlineStyle css={FADE_IN_CSS} />
+        <ActiveTableActionPanel
+          table={props.table}
+          game={props.game}
+          tNum={props.tNum}
+          occupiedCount={props.occupiedCount}
+          maxSeats={props.maxSeats}
+          nowMs={props.nowMs}
+          actionLoading={props.actionLoading}
+          statusColors={statusColors}
+          onCloseGame={props.onCloseGame}
+          onNavigateTableDetail={props.onNavigateTableDetail}
+          onNavigateDealerTablet={props.onNavigateDealerTablet}
+          onSetStatus={props.onSetStatus}
+        />
+      </>
     );
   }
   if (props.section === 'idlePanel') {
     return (
-      <IdleTableActionPanel
-        selectedTable={props.selectedTable}
-        purposeColors={props.purposeColors}
-        statusColors={props.statusColors}
-        actionLoading={props.actionLoading}
-        onClose={props.onClose}
-        onStartGame={props.onStartGame}
-        onSetPurpose={props.onSetPurpose}
-        onNavigateTableDetail={props.onNavigateTableDetail}
-        onSetStatus={props.onSetStatus}
-        onDeleteTable={props.onDeleteTable}
-      />
+      <>
+        <InlineStyle css={FADE_IN_CSS} />
+        <IdleTableActionPanel
+          selectedTable={props.selectedTable}
+          purposeColors={purposeColors}
+          statusColors={statusColors}
+          actionLoading={props.actionLoading}
+          onClose={props.onClose}
+          onStartGame={props.onStartGame}
+          onSetPurpose={props.onSetPurpose}
+          onNavigateTableDetail={props.onNavigateTableDetail}
+          onSetStatus={props.onSetStatus}
+          onDeleteTable={props.onDeleteTable}
+        />
+      </>
     );
   }
   return null;

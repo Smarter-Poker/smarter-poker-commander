@@ -86,12 +86,10 @@ const ClubJaqkDemoSandboxBar = dynamic(
 );
 
 export function isTvViewportRoute(pathname, query = {}) {
-  if (!isDisplayOrTvRoute(pathname) || isOutputOnlyScreen(pathname, query)) return false;
-  if (pathname.endsWith('/[tableNumber]')) return false;
-  if (pathname === '/commander/displays/announcements' && String(query?.manage || '') === '1') {
-    return false;
-  }
-  return true;
+  return isDisplayOrTvRoute(pathname)
+    && !isOutputOnlyScreen(pathname, query)
+    && !pathname.endsWith('/[tableNumber]')
+    && !(pathname === '/commander/displays/announcements' && String(query?.manage || '') === '1');
 }
 const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/kiosk',
@@ -214,14 +212,10 @@ const OUTPUT_ONLY_ROUTES = new Set([
 ]);
 export function isOutputOnlyScreen(pathname, query = {}) {
   if (OUTPUT_ONLY_ROUTES.has(pathname)) return true;
-  if (pathname === '/commander/displays/tables') {
-    const ov = String(query.overlay || '').trim().toLowerCase();
-    const bg = String(query.bg || '').trim().toLowerCase();
-    if (ov === '1' || ov === 'true' || bg === 'transparent' || bg === 'chroma') {
-      return true;
-    }
-  }
-  return false;
+  if (pathname !== '/commander/displays/tables') return false;
+  const ov = String(query.overlay || '').trim().toLowerCase();
+  const bg = String(query.bg || '').trim().toLowerCase();
+  return ov === '1' || ov === 'true' || bg === 'transparent' || bg === 'chroma';
 }
 export function shouldShowPublicHeader(pathname) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
@@ -233,6 +227,9 @@ export function shouldShowPublicHeader(pathname) {
 
 export default function CommanderApp({ Component, pageProps }) {
   const router = useRouter();
+  if (typeof window !== 'undefined' && window.location.search.includes('demo=jaqk')) {
+    try { window.sessionStorage.jaqk_dl = window.location.pathname + window.location.search; } catch {}
+  }
   const isPublicScreen = isPublicScreenRoute(router.pathname);
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
     && !isPublicScreenRoute(router.pathname);
@@ -249,22 +246,10 @@ export default function CommanderApp({ Component, pageProps }) {
     needsAppHeader || isPublicScreen || router.pathname === '/auth/callback'
   );
 
-  // Report auth-flow failures (unhealable 401s, login/SSO completion errors)
-  // to the local browser console with stable event names.
   useEffect(() => installAuthFlowMonitor(), []);
 
-  // #SMARTERDESIGN everywhere, including portals (dialogs mount on <body>).
   useEffect(() => {
     document.body.classList.add('smarterdesign', 'cmd-sd', rajdhani.variable);
-  }, []);
-
-  // Keep Dark / Light / Auto theme synchronized across route changes, tabs,
-  // OS prefers-color-scheme changes, and optional venue daytime/nighttime schedules.
-  // Register Commander PWA Service Worker ONLY on Commander's own origin.
-  // When accessed through World Hub (`smarter.poker/commander/*`), `/sw.js`
-  // belongs to World Hub's Workbox worker — registering it here would collide
-  // with World Hub's SW lifecycle rather than installing Commander's `public/sw.js`.
-  useEffect(() => {
     if (
       typeof window !== 'undefined' &&
       'serviceWorker' in navigator &&
@@ -282,8 +267,6 @@ export default function CommanderApp({ Component, pageProps }) {
         <PageHeaderSlotContext.Provider value={renderPageHeader}>
           <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-commander-route={router.pathname} data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
             {needsAppHeader && <StandaloneGlobalHeader />}
-            {/* Standalone staff routes do not render CommanderLayout, so the
-                image header comes from here (no entry = no header). */}
             {needsAppHeader && <CommanderImageHeader />}
             {showPublicHeader && <GlobalHeader publicScreen />}
             {useTvViewportStage ? (
@@ -300,7 +283,7 @@ export default function CommanderApp({ Component, pageProps }) {
             )}
             {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
             <FieldFocusBridge />
-            <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
+            <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={outputOnly} isDisplayRoute={isDisplayRoute} />
             {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
             {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
             <ClubJaqkDemoSandboxBar />

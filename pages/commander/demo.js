@@ -31,7 +31,6 @@ import {
 } from 'lucide-react';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { completeCommanderLogin } from '../../src/lib/commander/staffSession';
-import { safeRedirectPath } from '../../src/lib/commander/safeRedirectPath';
 import {
   JAQK_OUTREACH_TOKEN_RE,
   PROSPECT_CONTEXT_SESSION_KEY,
@@ -45,25 +44,11 @@ import {
   readTabProspectContext,
   saveTabProspectContext,
   buildUseInMyRoomHref,
+  resolveDemoSurfaceTarget,
+  saveTabJaqkDemoRole,
 } from '../../src/components/commander/demo/ClubJaqkDemoSandboxBar';
 
-const SURFACE_SHORTCUT_MAP = Object.freeze({
-  dashboard: '/commander/dashboard',
-  menu: '/commander/dashboard',
-  waitlist: '/commander/waitlist/desk',
-  desk: '/commander/waitlist/desk',
-  tables: '/commander/tables',
-  cash: '/commander/tables',
-  tournaments: '/commander/tournaments',
-  clock: '/commander/tournament-controls',
-  controls: '/commander/tournament-controls',
-  tv: '/commander/displays/waitlist',
-  displays: '/commander/displays',
-  ipad: '/commander/table-tablets',
-  tablets: '/commander/table-tablets',
-  cashier: '/commander/cashier',
-  kiosk: '/commander/kiosk',
-});
+export { resolveDemoSurfaceTarget };
 
 const SAMPLE_SURFACES = Object.freeze([
   { label: 'Main Menu', path: '/commander/dashboard', Icon: LayoutDashboard },
@@ -93,17 +78,6 @@ const DEFAULT_FLOOR_SNAPSHOT = Object.freeze({
     guaranteedPool: 5000,
   },
 });
-
-export function resolveDemoSurfaceTarget(rawTarget) {
-  if (!rawTarget || typeof rawTarget !== 'string') return null;
-  const trimmed = rawTarget.trim();
-  if (!trimmed) return null;
-  const mapped = SURFACE_SHORTCUT_MAP[trimmed.toLowerCase()] || trimmed;
-  return safeRedirectPath(mapped, null, {
-    allowedPrefixes: ['/commander/'],
-    disallowPrefixes: ['/commander/login', '/commander/demo'],
-  });
-}
 
 function formatClockMmSs(seconds) {
   const safe = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -303,6 +277,19 @@ export default function ClubJaqkDemoLauncherPage() {
           ? new URLSearchParams(window.location.search).get('vertical')
           : null;
 
+    const rawQueryRole = Array.isArray(router.query?.role)
+      ? router.query.role[0]
+      : router.query?.role;
+    const explicitRole =
+      typeof rawQueryRole === 'string' && rawQueryRole.trim()
+        ? rawQueryRole.trim()
+        : typeof window !== 'undefined' && window.location?.search
+          ? new URLSearchParams(window.location.search).get('role')
+          : null;
+    if (explicitRole) {
+      saveTabJaqkDemoRole(explicitRole);
+    }
+
     if (
       fromQuery.outreachToken
       || fromQuery.organizationName
@@ -405,6 +392,19 @@ export default function ClubJaqkDemoLauncherPage() {
           || queryProspect.venueSlug
           || queryProspect.pokerTables,
         );
+
+        const rawQueryRole = Array.isArray(router.query?.role)
+          ? router.query.role[0]
+          : router.query?.role;
+        const explicitRole =
+          typeof rawQueryRole === 'string' && rawQueryRole.trim()
+            ? rawQueryRole.trim()
+            : typeof window !== 'undefined' && window.location?.search
+              ? new URLSearchParams(window.location.search).get('role')
+              : null;
+        if (explicitRole) {
+          saveTabJaqkDemoRole(explicitRole);
+        }
 
         // Immediately persist query/cookie prospect context into tab sessionStorage BEFORE launch & redirect
         let existingTabProspect = readTabProspectContext();

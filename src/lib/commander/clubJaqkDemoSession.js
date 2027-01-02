@@ -22,6 +22,36 @@ export const JAQK_SAMPLE_STAFF_BADGE = Object.freeze({
   pin: '1234',
 });
 
+export const JAQK_VIRTUAL_PRINT_EVENT = 'jaqk:virtual-print-preview';
+
+export function dispatchJaqkVirtualPrintPreview({
+  kind = 'receipt',
+  title = '80mm Thermal Slip',
+  html = '',
+  format = '80mm',
+} = {}) {
+  if (typeof window === 'undefined' || !html) return false;
+  if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') {
+    return false;
+  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent(JAQK_VIRTUAL_PRINT_EVENT, {
+        detail: {
+          kind: kind === 'member_card' ? 'member_card' : 'receipt',
+          title: String(title || (kind === 'member_card' ? 'CR80 PVC Member Card' : '80mm Thermal Slip')),
+          html: String(html),
+          format: String(format || '80mm').toLowerCase() === 'cr80' ? 'cr80' : '80mm',
+          createdAt: Date.now(),
+        },
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isClubJaqkDemoBrowserSession(
   storage = typeof window !== 'undefined' ? window.localStorage : null,
 ) {

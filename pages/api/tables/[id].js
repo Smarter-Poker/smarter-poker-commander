@@ -14,6 +14,10 @@ import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
 import { isTournamentTableRow } from '../../../src/lib/commander/tableTabletAuth';
 import { carryBreakTableMark } from '../../../src/lib/commander/dealerBreakTable';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  isClubJaqkProtectedDemoMutation,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 let _supabase = null;
 function getSupabase() {
@@ -328,6 +332,22 @@ async function handlePatch(req, res, tableId) {
           error: { code: 'VALIDATION_ERROR', message: `Invalid Status. Must Be: ${VALID_STATUSES.join(', ')}` }
         });
       }
+      if (
+        (status === 'available' || status === 'maintenance')
+        && Number(existing.table_number) <= 20
+        && (existing.status === 'in_use' || Boolean(existing.current_game_id))
+        && isClubJaqkProtectedDemoMutation(req, authResult.staff, existing.venue_id)
+      ) {
+        return res.status(200).json({
+          success: true,
+          data: {
+            dry_run: true,
+            demo_protected: true,
+            table: { ...existing, status },
+            message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+          },
+        });
+      }
       // Can't change to available if game is running
       if (status === 'available' && existing.current_game_id) {
         return res.status(400).json({
@@ -423,6 +443,17 @@ async function handleDelete(req, res, tableId) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
+    if (
+      isClubJaqkProtectedDemoMutation(req, authResult.staff, table.venue_id)
+      && Number(table.table_number) <= 20
+    ) {
+      return res.status(403).json({
+        success: false,
+        demo_protected: true,
+        error: 'Canonical Club JAQK Floor Tables Cannot Be Deleted In Shared 24/7 Demo Mode.',
       });
     }
 

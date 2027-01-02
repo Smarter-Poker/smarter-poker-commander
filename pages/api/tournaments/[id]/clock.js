@@ -34,6 +34,10 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { isPublicTournamentRow, isClubJaqkSampleVenueId } from '../../../../src/lib/commander/publicVisibility';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  isClubJaqkProtectedDemoMutation,
+} from '../../../../src/lib/commander/clubJaqkDemo24x7';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -2415,6 +2419,27 @@ export async function handleClockAction(req, res, tournamentId, staff) {
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Cannot Be Ended' },
           });
+        }
+        if (isClubJaqkProtectedDemoMutation(req, staff, tournament.venue_id)) {
+          const { data: runTourneys, error: runErr } = await getSupabase()
+            .from('commander_tournaments')
+            .select('id')
+            .eq('venue_id', tournament.venue_id)
+            .in('status', ['running', 'paused', 'final_table'])
+            .limit(10);
+          if (runErr) {
+            console.warn('[clock.js] demo tournament count warning:', runErr.message || runErr);
+          }
+          if (runErr || (Array.isArray(runTourneys) ? runTourneys.length : 0) <= 2) {
+            return res.status(200).json({
+              success: true,
+              data: {
+                dry_run: true,
+                demo_protected: true,
+                message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+              },
+            });
+          }
         }
         const endNowMs = Date.now();
         const closedEndPause = tournament.status === 'paused'

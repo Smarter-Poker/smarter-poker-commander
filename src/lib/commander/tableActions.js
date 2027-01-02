@@ -5,6 +5,8 @@
  * before; the page passes its state setters in `ctx`.
  */
 
+import { apiData, asArray } from './apiShape';
+
 export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
   if (!json) return fallback;
   if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
@@ -145,5 +147,125 @@ export async function printOfflinePitSheet(ctx, venueName = '') {
   } catch {
     setToast({ type: 'error', text: 'Could Not Open Printable Pit Sheet' });
     return false;
+  }
+}
+
+export async function loadCommanderTablesRoom({
+  venueId,
+  signal,
+  commanderFetch,
+  commanderFetchJSON,
+  sessionsBatchPrefix,
+  floorCallsPath,
+  fetchedAtRef,
+  markLoaded,
+  keepLastGood,
+  setVenueLogoUrl,
+  setVenue,
+  setTables,
+  setGames,
+  setLoadError,
+  setLoading,
+  setSessions,
+  setDealerMap,
+  setFloorCallMap,
+  setMissingFeeds,
+}) {
+  if (!venueId) return;
+  const sigOpt = { signal };
+  const outdated = () => signal.aborted;
+  let tablesArr;
+  try {
+    const [tablesRes, gamesRes] = await Promise.all([
+      commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
+      commanderFetch(`/api/commander/games/venue/${venueId}`, sigOpt),
+    ]);
+    const [tableFeed, gameFeed] = await Promise.all([tablesRes.json(), gamesRes.json()]);
+    if (outdated()) return;
+    if (!tablesRes.ok || !tableFeed.success || !gamesRes.ok || !gameFeed.success) {
+      throw new Error('Could Not Refresh Tables And Games.');
+    }
+    const tableData = apiData(tableFeed);
+    tablesArr = Array.isArray(tableFeed.data) ? tableFeed.data : asArray(tableData.tables);
+    if (tableData.venue_logo_url) setVenueLogoUrl(tableData.venue_logo_url);
+    if (tableData.venue_name) {
+      setVenue((prev) => ({ ...(prev || {}), id: venueId, name: tableData.venue_name }));
+    }
+    const gamesArr = Array.isArray(gameFeed.data) ? gameFeed.data : asArray(apiData(gameFeed).games);
+    setTables(tablesArr);
+    setGames(gamesArr);
+    setLoadError(null);
+    markLoaded();
+  } catch {
+    if (!outdated()) {
+      if (!keepLastGood()) setLoadError('Could Not Refresh Tables And Games. Tap To Retry.');
+      setLoading(false);
+    }
+    return;
+  }
+
+  const unavailable = [];
+  try {
+    const activeNums = tablesArr
+      .filter((t) => t.status === 'in_use')
+      .map((t) => t.table_number ?? t.number)
+      .filter((n) => n !== undefined && n !== null);
+    if (activeNums.length > 0) {
+      const batchJson = await commanderFetchJSON(
+        `${sessionsBatchPrefix}${activeNums.join(',')}&venue_id=${venueId}`,
+        sigOpt,
+      );
+      if (outdated()) return;
+      if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
+        fetchedAtRef.current = Date.now();
+        setSessions(batchJson.data);
+      } else unavailable.push('Seat Sessions');
+    } else {
+      setSessions({});
+    }
+  } catch {
+    if (!outdated()) unavailable.push('Seat Sessions');
+  }
+
+  if (outdated()) return;
+
+  try {
+    const [rotRes, fcRes] = await Promise.all([
+      commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, sigOpt)
+        .then((r) => r.json().catch(() => ({})))
+        .catch(() => ({})),
+      commanderFetch(`${floorCallsPath}?venue_id=${venueId}`, sigOpt)
+        .then((r) => r.json().catch(() => ({})))
+        .catch(() => ({})),
+    ]);
+
+    if (outdated()) return;
+    if (rotRes?.success) {
+      const rots = rotRes.data?.rotations || rotRes.data || [];
+      const map = {};
+      (Array.isArray(rots) ? rots : []).forEach((r) => {
+        if (r.table_number && !r.ended_at) {
+          map[r.table_number] = r.dealer_name || r.commander_dealers?.name || 'Dealer';
+        }
+      });
+      setDealerMap(map);
+    } else unavailable.push('Dealer Assignments');
+
+    if (fcRes?.success) {
+      const fcList = asArray(fcRes?.data);
+      const fcMap = {};
+      fcList.forEach((c) => {
+        if (c.table_number && ['pending', 'acknowledged', 'en_route'].includes(c.status)) {
+          fcMap[c.table_number] = (fcMap[c.table_number] || 0) + 1;
+        }
+      });
+      setFloorCallMap(fcMap);
+    } else unavailable.push('Floor Calls');
+  } catch {
+    if (!outdated()) unavailable.push('Dealer Assignments', 'Floor Calls');
+  }
+  if (!outdated()) {
+    setMissingFeeds(unavailable);
+    setLoading(false);
   }
 }

@@ -22,6 +22,10 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import {
+  JAQK_SANDBOX_DRY_RUN_MESSAGE,
+  isClubJaqkProtectedDemoMutation,
+} from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 export const MAX_MAINTENANCE_HISTORY = 10;
 
@@ -269,6 +273,21 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Valid Maintenance Category Is Required' });
       }
       const note = cleanText(body.note, 500);
+
+      if (
+        Number(table.table_number) <= 20
+        && isClubJaqkProtectedDemoMutation(req, staff, table.venue_id)
+      ) {
+        return res.status(200).json({
+          success: true,
+          data: {
+            dry_run: true,
+            demo_protected: true,
+            table: { ...table, status: 'maintenance' },
+            message: JAQK_SANDBOX_DRY_RUN_MESSAGE,
+          },
+        });
+      }
 
       // Refuse with 409 if the table currently has an active game or occupied seats
       const [activeGamesRes, occupiedSeatsRes, liveSessionsRes] = await Promise.all([

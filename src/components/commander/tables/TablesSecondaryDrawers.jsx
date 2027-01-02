@@ -22,6 +22,19 @@ import TableHistoryPanel from './TableHistoryPanel';
 import LoadError from '../shared/LoadError';
 import TableRuleTagsDrawer from './TableRuleTagsDrawer';
 
+const C_BLUE = '#1054AE';
+const BG_BLUE = 'rgba(16, 84, 174,0.15)';
+const DEFAULT_STATUS_COLORS = {
+  available: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Available' },
+  in_use: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'In Use' },
+  reserved: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Reserved' },
+  maintenance: { bg: 'rgba(239,68,68,0.15)', border: '#EF4444', text: '#EF4444', label: 'Maintenance' },
+};
+const DEFAULT_PURPOSE_COLORS = {
+  cash_game: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Cash Game' },
+  tournament: { bg: BG_BLUE, border: C_BLUE, text: C_BLUE, label: 'Tournament' },
+};
+
 export function getOpenMaintenanceTables(tables) {
   return (Array.isArray(tables) ? tables : []).filter((t) => {
     const issue = t?.features?.maintenance_issue;
@@ -223,8 +236,8 @@ function FilterAndSearchBar({
 function IdleTablesGrid({
   idleTables,
   selectedTableId,
-  statusColors,
-  purposeColors,
+  statusColors = DEFAULT_STATUS_COLORS,
+  purposeColors = DEFAULT_PURPOSE_COLORS,
   onSelectTable,
   onOpenMaintenance,
   onOpenHistory,
@@ -399,6 +412,12 @@ function TablesConfirmAndModalsHost({
       }
     };
   }, [confirmRef, requestConfirm]);
+
+  useEffect(() => {
+    if (!toast || typeof onDismissToast !== 'function') return undefined;
+    const t = setTimeout(onDismissToast, 4000);
+    return () => clearTimeout(t);
+  }, [toast, onDismissToast]);
 
   return (
     <>

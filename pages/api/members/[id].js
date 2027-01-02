@@ -37,6 +37,7 @@ import {
   dispatchWalletPassLiveNotifications,
   loadWalletRegistrationsForPush,
 } from '../../../src/lib/commander/walletLivePush';
+import { isClubJaqkProtectedDemoMutation } from '../../../src/lib/commander/clubJaqkDemo24x7';
 
 const { guardStaff } = commanderAuth;
 const PROTECTED_STATUSES = new Set(['banned', 'self_excluded']);
@@ -929,6 +930,13 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
 }
 
 async function handleDelete(req, res, id, existingMember, staff) {
+  if (isClubJaqkProtectedDemoMutation(req, staff, existingMember.venue_id)) {
+    return res.status(403).json({
+      success: false,
+      demo_protected: true,
+      error: 'Canonical Club JAQK Sample Members Cannot Be Deleted In Shared 24/7 Demo Mode.',
+    });
+  }
   // 2026-12-10 route audit (CMD-B): this suspends the member (they can no
   // longer check in, buy time or be issued comps) and answered any staff
   // session. No screen sends it today; the Members pages are open to owner,
