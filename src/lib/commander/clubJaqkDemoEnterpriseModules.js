@@ -2180,16 +2180,6 @@ async function syncFullPitHardwareTelemetry(
       metadata: { zone: 'main_lobby' },
     },
     {
-      device_key: 'tv-1996-waitlist',
-      device_type: 'tv_display',
-      label: 'Club JAQK Main Lobby 65-Inch Waitlist TV',
-      battery_pct: null,
-      is_charging: true,
-      printer_status: null,
-      scanner_connected: false,
-      metadata: { zone: 'main_lobby', screen: 'waitlist' },
-    },
-    {
       device_key: 'printer-1996-cage',
       device_type: 'thermal_printer',
       label: 'Cage Station 01 Epson Thermal Receipt Printer',

@@ -14,7 +14,8 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const ALLOWED_ADMIN_ROLES = ['owner', 'admin'];
-const DEVICE_ONLINE_WINDOW_MS = 5 * 60 * 1000;
+// Same window as displays/status, so every page agrees on which TVs are online.
+const DEVICE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const TELEMETRY_WINDOW_HOURS = 24;
 
 let _supabase = null;
@@ -29,14 +30,13 @@ function getSupabase() {
 
 function isDeviceOnline(device, nowMs) {
   if (!device || typeof device !== 'object') return false;
-  if (typeof device.is_online === 'boolean') return device.is_online;
+  if (device.is_online === false) return false;
+  // is_online is never cleared when a TV loses power, so the heartbeat decides.
   if (device.last_heartbeat) {
     const hbMs = Date.parse(device.last_heartbeat);
-    if (Number.isFinite(hbMs)) {
-      return nowMs - hbMs <= DEVICE_ONLINE_WINDOW_MS;
-    }
+    return Number.isFinite(hbMs) && nowMs - hbMs < DEVICE_ONLINE_WINDOW_MS;
   }
-  return false;
+  return device.is_online === true;
 }
 
 function isErrorAuditLog(log) {
