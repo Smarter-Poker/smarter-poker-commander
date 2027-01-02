@@ -20,6 +20,8 @@ import {
   JAQK_DEMO_EMAIL,
   JAQK_DEMO_PASSWORD,
   JAQK_DEMO_PIN,
+  formatClubJaqkResetEpochToken,
+  getClubJaqkCentralDateKey,
   computeLiveTournamentClockState,
   runClubJaqk24x7FloorHeartbeat,
 } from '../../../src/lib/commander/clubJaqkDemo24x7';
@@ -59,6 +61,7 @@ export default async function handler(req, res) {
     const nowMs = Date.now();
 
     const [
+      { data: venueSettings, error: settingsErr },
       { data: cashGames, error: cashErr },
       { data: waitlistRows, error: wlErr },
       { data: tourneys, error: tourneyErr },
@@ -66,6 +69,11 @@ export default async function handler(req, res) {
       { data: highHands, error: hhErr },
       { data: openClocks, error: clockErr },
     ] = await Promise.all([
+      db
+        .from('commander_venue_settings')
+        .select('venue_id, desk_customization')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .maybeSingle(),
       db
         .from('commander_games')
         .select('id, game_type, stakes, current_players, max_players, status')
@@ -104,6 +112,7 @@ export default async function handler(req, res) {
         .limit(20),
     ]);
 
+    if (settingsErr) console.warn('[demo/jaqk-status] venue_settings lookup warning:', settingsErr.message || settingsErr);
     if (cashErr) console.warn('[demo/jaqk-status] games lookup warning:', cashErr.message || cashErr);
     if (wlErr) console.warn('[demo/jaqk-status] waitlist lookup warning:', wlErr.message || wlErr);
     if (tourneyErr) console.warn('[demo/jaqk-status] tournaments lookup warning:', tourneyErr.message || tourneyErr);
@@ -134,9 +143,26 @@ export default async function handler(req, res) {
       || null;
     const secondaryTourney =
       runningTourneys.find((t) => t.id !== runningTourney?.id) || null;
+    const todayCt = getClubJaqkCentralDateKey(new Date(nowMs));
+    const desk =
+      venueSettings?.desk_customization
+      && typeof venueSettings.desk_customization === 'object'
+      && !Array.isArray(venueSettings.desk_customization)
+        ? venueSettings.desk_customization
+        : {};
+    const lastDailyResetCtDate =
+      typeof desk.last_daily_factory_reset_ct_date === 'string'
+        ? desk.last_daily_factory_reset_ct_date.trim()
+        : null;
+    const parsedEpoch = Number(desk.jaqk_reset_epoch);
+    const currentResetEpoch =
+      Number.isInteger(parsedEpoch) && parsedEpoch >= 1 ? parsedEpoch : 1;
+    const dailyResetDue = Boolean(lastDailyResetCtDate && lastDailyResetCtDate !== todayCt);
+
     const updatedMs = runningTourney ? Date.parse(runningTourney.updated_at || runningTourney.actual_start) : NaN;
     const heartbeatStale =
-      !runningTourney
+      dailyResetDue
+      || !runningTourney
       || runningTourneys.length < 2
       || occupiedCashSeatsCount < 30
       || secondaryStale
@@ -154,11 +180,15 @@ export default async function handler(req, res) {
       const seatedTournamentPlayersCount =
         (Number(runningTourney.players_remaining) || liveClock.playersRemaining)
         + (secondaryTourney ? (Number(secondaryTourney.players_remaining) || secClock.playersRemaining) : 0);
+      const resetEpochToken = formatClubJaqkResetEpochToken(lastDailyResetCtDate, currentResetEpoch);
       floor = {
         ok: true,
         venueId: JAQK_VENUE_ID,
         venueName: 'Club JAQK',
         heartbeatAt: runningTourney.updated_at || new Date(nowMs).toISOString(),
+        lastDailyResetCtDate,
+        resetEpoch: currentResetEpoch,
+        resetEpochToken,
         runningCashGamesCount: runningCashList.length,
         seatedCashPlayersCount: occupiedCashSeatsCount,
         runningTournamentsCount: runningTourneys.length,
@@ -211,6 +241,8 @@ export default async function handler(req, res) {
       ok: true,
       venueId: JAQK_VENUE_ID,
       venueName: 'Club JAQK',
+      resetEpoch: floor?.resetEpochToken || floor?.resetEpoch || currentResetEpoch,
+      lastDailyResetCtDate: floor?.lastDailyResetCtDate || lastDailyResetCtDate || todayCt,
       floor,
       credentials: {
         email: JAQK_DEMO_EMAIL,

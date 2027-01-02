@@ -13,9 +13,15 @@
  * #SMARTERDESIGN Cobalt palette).
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import ClubJaqkShiftTryoutDrawer from './ClubJaqkShiftTryoutDrawer';
+
+const ClubJaqkLiveTvSplitDrawer = dynamic(
+  () => import('./ClubJaqkLiveTvSplitDrawer'),
+  { ssr: false },
+);
 import {
   LayoutDashboard,
   Users,
@@ -44,7 +50,9 @@ import { readStaffSession, currentAccessToken } from '../../../lib/commander/sta
 import {
   JAQK_VIRTUAL_PRINT_EVENT,
   JAQK_SAMPLE_PLAYER_CARDS,
+  JAQK_RESET_EPOCH_STORAGE_KEY,
   dispatchJaqkVirtualPrintPreview,
+  syncClubJaqkBrowserResetEpoch,
 } from '../../../lib/commander/clubJaqkDemoSession';
 import {
   JAQK_DEMO_ROLE_SESSION_KEY,
@@ -63,6 +71,8 @@ import {
 import {
   PROSPECT_CONTEXT_SESSION_KEY,
   GM_TOUR_SESSION_KEY,
+  TESTED_SETUP_HANDOFF_SESSION_KEY,
+  DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   JAQK_GM_TOUR_STEPS,
@@ -77,6 +87,8 @@ import {
   saveTabProspectContext,
   readTabGmTourProgress,
   markTabGmTourStepVisited,
+  readTabTestedSetupHandoff,
+  saveTabTestedSetupHandoff,
   buildSelfServeTrialRegisterHref,
   releaseDemoKioskAndDeviceLocks,
 } from '../../../lib/commander/clubJaqkDemoProspect';
@@ -84,6 +96,9 @@ import {
 export {
   PROSPECT_CONTEXT_SESSION_KEY,
   GM_TOUR_SESSION_KEY,
+  TESTED_SETUP_HANDOFF_SESSION_KEY,
+  DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
+  JAQK_RESET_EPOCH_STORAGE_KEY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   JAQK_GM_TOUR_STEPS,
@@ -96,6 +111,8 @@ export {
   saveTabProspectContext,
   readTabGmTourProgress,
   markTabGmTourStepVisited,
+  readTabTestedSetupHandoff,
+  saveTabTestedSetupHandoff,
   buildSelfServeTrialRegisterHref,
   normalizeProspectCallbackPhone,
   isJaqkDeepLinkInFlight,
@@ -105,6 +122,7 @@ export {
   runJaqkDeepLinkAutoSignIn,
   saveTabJaqkDemoRole,
   sanitizeJaqkNextPath,
+  syncClubJaqkBrowserResetEpoch,
 };
 
 export const JAQK_VENUE_ID = 1996;
@@ -282,6 +300,10 @@ export function buildUseInMyRoomHref(prospectCtx) {
 
 export function buildAbsoluteSelfServeTrialUrl(prospectCtx) {
   const selfServeTrialHref = buildSelfServeTrialRegisterHref(prospectCtx);
+  const carrySetupTrialHref = buildSelfServeTrialRegisterHref({
+    ...(prospectCtx || {}),
+    carrySetup: true,
+  });
   return `https://smarter.poker${selfServeTrialHref}`;
 }
 
@@ -333,6 +355,8 @@ export function buildCloneRoomLeadPayload({
   rolePersona = 'owner',
   prospectCtx = null,
   exploredSurfaces = null,
+  carrySetup = undefined,
+  stakes = '',
 } = {}) {
   const prefill = resolveOwnerProposalPrefill(prospectCtx);
   const rawVenue = typeof venueName === 'string' ? venueName.trim() : '';
@@ -375,6 +399,22 @@ export function buildCloneRoomLeadPayload({
     explicitRawVert
     || (activeCtx?.vertical && activeCtx.vertical !== 'poker_clubs' ? activeCtx.vertical : '');
 
+  const storedTestedHandoff = readTabTestedSetupHandoff();
+  const explicitStakes =
+    typeof stakes === 'string' && stakes.trim()
+      ? stakes.trim().slice(0, 180)
+      : typeof prospectCtx?.stakes === 'string' && prospectCtx.stakes.trim()
+        ? prospectCtx.stakes.trim().slice(0, 180)
+        : '';
+  const shouldCarrySetup =
+    carrySetup === true
+    || prospectCtx?.carrySetup === true
+    || Boolean(explicitStakes)
+    || (carrySetup !== false && Boolean(storedTestedHandoff));
+  const resolvedStakes = shouldCarrySetup
+    ? (explicitStakes || storedTestedHandoff?.stakes || DEFAULT_JAQK_TESTED_STAKES_SUMMARY)
+    : '';
+
   return {
     ok: true,
     payload: {
@@ -389,6 +429,7 @@ export function buildCloneRoomLeadPayload({
       ...(resolvedTables ? { table_count: resolvedTables } : {}),
       ...(resolvedVenueId ? { venue_id: resolvedVenueId } : {}),
       ...(resolvedVertical ? { vertical: resolvedVertical } : {}),
+      ...(shouldCarrySetup ? { carry_setup: true, stakes: resolvedStakes } : {}),
     },
   };
 }
@@ -645,9 +686,11 @@ export default function ClubJaqkDemoSandboxBar() {
   const [menuOverlayOpen, setMenuOverlayOpen] = useState(false);
   const [virtualPreview, setVirtualPreview] = useState(null);
   const [rolePersona, setRolePersona] = useState('owner');
+  const [showLiveTvSplit, setShowLiveTvSplit] = useState(false);
   const [showCloneRoom, setShowCloneRoom] = useState(false);
   const [cloneVenueName, setCloneVenueName] = useState('');
   const [cloneContact, setCloneContact] = useState('');
+  const [cloneCarrySetup, setCloneCarrySetup] = useState(true);
   const [cloneSubmitting, setCloneSubmitting] = useState(false);
   const [cloneError, setCloneError] = useState(null);
   const [cloneSuccessHref, setCloneSuccessHref] = useState('');
@@ -759,7 +802,7 @@ export default function ClubJaqkDemoSandboxBar() {
     setGmTourProgress(markTabGmTourStepVisited(router.pathname));
   }, [visible, router.pathname, router.asPath]);
 
-  // Hydrate live running tournament ID for 1-click Live TD Console & Wall Clock TV jumps
+  // Hydrate live running tournament ID & sync overnight resetEpoch for 1-click Live TD Console & Wall Clock TV jumps
   useEffect(() => {
     if (!visible || typeof window === 'undefined') return undefined;
     let cancelled = false;
@@ -770,11 +813,15 @@ export default function ClubJaqkDemoSandboxBar() {
     fetch('/api/commander/demo/jaqk-status')
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((payload) => {
-        if (cancelled) return;
+        if (cancelled || !payload) return;
         const tid = String(payload?.floor?.liveTournament?.id || '').trim();
+        syncClubJaqkBrowserResetEpoch({
+          resetEpoch: payload?.resetEpoch ?? payload?.floor?.resetEpochToken ?? payload?.floor?.resetEpoch ?? null,
+          lastDailyResetCtDate: payload?.lastDailyResetCtDate ?? payload?.floor?.lastDailyResetCtDate ?? null,
+          liveTournamentId: tid,
+        });
         if (tid) {
           setLiveTournamentId(tid);
-          try { window.sessionStorage?.setItem('jaqk_live_tournament_id', tid); } catch { /* ignore */ }
         }
       })
       .catch(() => {});
@@ -898,6 +945,7 @@ export default function ClubJaqkDemoSandboxBar() {
       setShowGmTour(false);
       setShowOwnerProposal(false);
       setShowCloneRoom(false);
+      setShowLiveTvSplit(false);
     }
     setCollapsed(nextValue);
     persistCollapsedState(nextValue);
@@ -909,8 +957,24 @@ export default function ClubJaqkDemoSandboxBar() {
       setShowGmTour(false);
       setShowOwnerProposal(false);
       setShowCloneRoom(false);
+      setShowLiveTvSplit(false);
       setProposalError(null);
     }
+  }, []);
+
+  const toggleLiveTvSplitDrawer = useCallback(() => {
+    setShowLiveTvSplit((prev) => {
+      const next = !prev;
+      if (next) {
+        setShowShiftTryout(false);
+        setShowGmTour(false);
+        setShowOwnerProposal(false);
+        setShowCloneRoom(false);
+        setProposalError(null);
+        setCloneError(null);
+      }
+      return next;
+    });
   }, []);
 
   const openOwnerProposalPopover = useCallback((initialMode = 'proposal') => {
@@ -924,6 +988,7 @@ export default function ClubJaqkDemoSandboxBar() {
     setShowShiftTryout(false);
     setShowGmTour(false);
     setShowCloneRoom(false);
+    setShowLiveTvSplit(false);
     setShowOwnerProposal(true);
     setTimeout(() => {
       if (resolvedMode === 'proposal') {
@@ -956,6 +1021,7 @@ export default function ClubJaqkDemoSandboxBar() {
     setShowShiftTryout(false);
     setShowGmTour(false);
     setShowOwnerProposal(false);
+    setShowLiveTvSplit(false);
     setShowCloneRoom(true);
     setTimeout(() => {
       cloneVenueInputRef.current?.focus?.();
@@ -1080,6 +1146,7 @@ export default function ClubJaqkDemoSandboxBar() {
         rolePersona,
         prospectCtx: activeCtx,
         exploredSurfaces: trackedSurfaces,
+        carrySetup: cloneCarrySetup,
       });
 
       if (!built.ok) {
@@ -1096,6 +1163,7 @@ export default function ClubJaqkDemoSandboxBar() {
         ...(built.payload.email ? { email: built.payload.email } : {}),
         ...(built.payload.phone ? { phone: built.payload.phone } : {}),
         ...(built.payload.outreach_token ? { outreachToken: built.payload.outreach_token } : {}),
+        ...(built.payload.carry_setup ? { carrySetup: true, stakes: built.payload.stakes } : {}),
       };
 
       try {
@@ -1136,16 +1204,20 @@ export default function ClubJaqkDemoSandboxBar() {
         setCloneSubmitting(false);
       }
     },
-    [cloneSubmitting, prospectCtx, router.pathname, cloneVenueName, cloneContact, rolePersona],
+    [cloneSubmitting, prospectCtx, router.pathname, cloneVenueName, cloneContact, rolePersona, cloneCarrySetup],
   );
 
-  // Allow pressing Escape to close virtual print preview, popovers, inline email prompt, or collapse the dock
+  // Allow pressing Escape to close virtual print preview, Live TV Split, popovers, inline email prompt, or collapse the dock
   useEffect(() => {
     if (!visible) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== 'Escape') return;
       if (virtualPreview) {
         setVirtualPreview(null);
+        return;
+      }
+      if (showLiveTvSplit) {
+        setShowLiveTvSplit(false);
         return;
       }
       if (collapsed) return;
@@ -1178,7 +1250,7 @@ export default function ClubJaqkDemoSandboxBar() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, collapsed, virtualPreview, showCloneRoom, showOwnerProposal, showGmTour, showShiftTryout, showInlineMirrorEmail, toggleCollapsed]);
+  }, [visible, collapsed, virtualPreview, showLiveTvSplit, showCloneRoom, showOwnerProposal, showGmTour, showShiftTryout, showInlineMirrorEmail, toggleCollapsed]);
 
   const submitCustomMirrorRequest = useCallback(
     async (explicitEmail = null) => {
@@ -1459,7 +1531,7 @@ export default function ClubJaqkDemoSandboxBar() {
       const res = await fetch('/api/commander/demo/jaqk-heartbeat', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ forceReset: true }),
+        body: JSON.stringify({ forceReset: true, resetFloor: true }),
       });
       const data = await res.json().catch(() => ({}));
 
@@ -1470,11 +1542,13 @@ export default function ClubJaqkDemoSandboxBar() {
       }
 
       const resetTid = String(data?.floor?.liveTournament?.id || data?.liveTournament?.id || '').trim();
+      syncClubJaqkBrowserResetEpoch({
+        resetEpoch: data?.resetEpoch ?? data?.floor?.resetEpochToken ?? data?.floor?.resetEpoch ?? null,
+        lastDailyResetCtDate: data?.lastDailyResetCtDate ?? data?.floor?.lastDailyResetCtDate ?? null,
+        liveTournamentId: resetTid,
+      });
       if (resetTid) {
         setLiveTournamentId(resetTid);
-        if (typeof window !== 'undefined') {
-          try { window.sessionStorage?.setItem('jaqk_live_tournament_id', resetTid); } catch { /* ignore */ }
-        }
       }
 
       setToastMsg('Sample Floor Reset To 6 Cash Games, Active Waitlist, And Live Clock');
@@ -1495,6 +1569,10 @@ export default function ClubJaqkDemoSandboxBar() {
   if (!showDock && !showVirtualDrawer) return null;
 
   const selfServeTrialHref = buildSelfServeTrialRegisterHref(prospectCtx);
+  const carrySetupTrialHref = buildSelfServeTrialRegisterHref({
+    ...(prospectCtx || {}),
+    carrySetup: true,
+  });
   const tdConsoleHref = liveTournamentId ? `/commander/td/${liveTournamentId}` : '/commander/tournament-controls';
   const clockTvHref = liveTournamentId ? `/commander/tournaments/${liveTournamentId}/clock-display` : '/commander/displays';
   const activePersonaConfig = getJaqkRolePersonaConfig(rolePersona);
@@ -1599,6 +1677,13 @@ export default function ClubJaqkDemoSandboxBar() {
   return (
     <>
       {virtualDrawerMarkup}
+      {showLiveTvSplit && (
+        <ClubJaqkLiveTvSplitDrawer
+          open={showLiveTvSplit}
+          liveTournamentId={liveTournamentId}
+          onClose={() => setShowLiveTvSplit(false)}
+        />
+      )}
       <aside
         data-testid="jaqk-demo-sandbox-bar"
         aria-label="Club JAQK 24/7 Sample Surface Switcher"
@@ -1625,6 +1710,13 @@ export default function ClubJaqkDemoSandboxBar() {
               </span>
               <span className="rounded-md border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px] font-mono font-bold text-blue-300 whitespace-nowrap">
                 PIN: 1234
+              </span>
+              <span
+                data-testid="jaqk-daily-reset-indicator"
+                title="Sample Sandbox Resets To Factory Defaults Every Day At 12:00 AM Central Time"
+                className="hidden 2xl:inline-flex items-center rounded-md border border-[#2A4560] bg-[#0A1829] px-2 py-1 text-[11px] font-bold text-[#BDD0E2] whitespace-nowrap"
+              >
+                Resets Daily 12 AM CT
               </span>
             </div>
 
@@ -1705,9 +1797,24 @@ export default function ClubJaqkDemoSandboxBar() {
             </button>
             <button
               type="button"
+              onClick={toggleLiveTvSplitDrawer}
+              data-testid="jaqk-live-tv-split-toggle"
+              aria-expanded={showLiveTvSplit}
+              title="Open Side-By-Side Live Lobby TV & Table 1 iPad Split Preview"
+              className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors ${
+                showLiveTvSplit
+                  ? 'border-[#1054AE] bg-[#1054AE] text-[#F2F7FF]'
+                  : 'border-[#1054AE]/70 bg-[#0A1829] text-[#F2F7FF] hover:border-blue-400 hover:text-white'
+              }`}
+            >
+              <Tv className="h-3.5 w-3.5 shrink-0 text-blue-300" aria-hidden="true" />
+              <span>Live TV Split</span>
+            </button>
+            <button
+              type="button"
               onClick={handleResetFloor}
               disabled={resetting}
-              title="Reset Sample Floor"
+              title="Reset Sample Floor - Resets Daily 12 AM CT"
               className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 whitespace-nowrap hover:border-slate-400 hover:text-white disabled:opacity-60"
             >
               <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -1809,6 +1916,7 @@ export default function ClubJaqkDemoSandboxBar() {
                     setShowShiftTryout(false);
                     setShowOwnerProposal(false);
                     setShowCloneRoom(false);
+                    setShowLiveTvSplit(false);
                     setProposalError(null);
                     setShowGmTour((prev) => !prev);
                   }}
@@ -2032,6 +2140,19 @@ export default function ClubJaqkDemoSandboxBar() {
                           />
                         </div>
 
+                        <label className="flex items-start gap-2 rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cloneCarrySetup}
+                            onChange={(e) => setCloneCarrySetup(e.target.checked)}
+                            data-testid="jaqk-clone-carry-setup-checkbox"
+                            className="mt-0.5 h-4 w-4 rounded accent-[#1054AE]"
+                          />
+                          <span className="text-[11px] font-semibold text-[#BDD0E2] leading-snug">
+                            Carry Over Tested Cash Stakes &amp; Blind Presets
+                          </span>
+                        </label>
+
                         {cloneError && (
                           <p
                             role="alert"
@@ -2058,7 +2179,7 @@ export default function ClubJaqkDemoSandboxBar() {
               </div>
 
               <a
-                href={selfServeTrialHref}
+                href={carrySetupTrialHref}
                 title={
                   prospectCtx?.organizationName
                     ? `Start 14-Day Free Trial For ${prospectCtx.organizationName}`

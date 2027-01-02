@@ -26,6 +26,9 @@ export {
 export const PROSPECT_CONTEXT_SESSION_KEY = 'jaqk_prospect_context';
 export const GM_TOUR_SESSION_KEY = 'jaqk_gm_tour_v1';
 export const SHIFT_TRYOUT_SESSION_KEY = 'sp_jaqk_shift_tryout_v1';
+export const TESTED_SETUP_HANDOFF_SESSION_KEY = 'jaqk_tested_setup_handoff';
+export const DEFAULT_JAQK_TESTED_STAKES_SUMMARY =
+  '$1/$2 NLH + $2/$5 NLH + $2/$2 PLO + Daily Deepstack';
 export const JAQK_OUTREACH_COOKIE_NAME = 'sp_jaqk_outreach';
 export const JAQK_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{16,64}$/i;
 export const REGISTER_OUTREACH_TOKEN_RE = /^ao_[0-9a-f]{16,64}$/i;
@@ -692,9 +695,79 @@ export function markTabGmTourStepVisited(pathname) {
 }
 
 /**
+ * Reads any custom cash stakes / tournament blind preset tested in the browser
+ * (`jaqk_tested_setup_handoff` in `sessionStorage`), or returns `null` if none saved.
+ */
+export function readTabTestedSetupHandoff(
+  sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
+) {
+  if (!sessionStore || typeof sessionStore.getItem !== 'function') return null;
+  try {
+    const raw = sessionStore.getItem(TESTED_SETUP_HANDOFF_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const stakes = cleanProspectText(
+      typeof parsed.stakes === 'string' ? parsed.stakes : parsed.stakesSummary,
+      180,
+    );
+    const blindPreset = cleanProspectText(
+      typeof parsed.blindPreset === 'string' ? parsed.blindPreset : '',
+      100,
+    );
+    const rawTables = Number(parsed.tables ?? parsed.pokerTables);
+    const tables =
+      Number.isFinite(rawTables) && rawTables >= 1
+        ? Math.min(300, Math.round(rawTables))
+        : null;
+    if (!stakes && !blindPreset && !tables) return null;
+    return {
+      stakes: stakes || DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
+      ...(blindPreset ? { blindPreset } : {}),
+      ...(tables ? { tables } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveTabTestedSetupHandoff(
+  setup = {},
+  sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
+) {
+  const cleanStakes =
+    cleanProspectText(
+      typeof setup?.stakes === 'string' ? setup.stakes : setup?.stakesSummary,
+      180,
+    ) || DEFAULT_JAQK_TESTED_STAKES_SUMMARY;
+  const cleanBlind = cleanProspectText(
+    typeof setup?.blindPreset === 'string' ? setup.blindPreset : '',
+    100,
+  );
+  const rawTables = Number(setup?.tables ?? setup?.pokerTables);
+  const cleanTables =
+    Number.isFinite(rawTables) && rawTables >= 1
+      ? Math.min(300, Math.round(rawTables))
+      : null;
+  const payload = {
+    stakes: cleanStakes,
+    ...(cleanBlind ? { blindPreset: cleanBlind } : {}),
+    ...(cleanTables ? { tables: cleanTables } : {}),
+  };
+  if (sessionStore && typeof sessionStore.setItem === 'function') {
+    try {
+      sessionStore.setItem(TESTED_SETUP_HANDOFF_SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      /* ignore sessionStorage quota/restriction */
+    }
+  }
+  return payload;
+}
+
+/**
  * Builds the 1-click self-serve 14-day Club trial registration URL
  * (`/commander/register?tier=club`) pre-filled with `venue_id`, `org`, `city`,
- * `state`, `tables`, `vertical`, `email`, and `outreach` (`ao_...`) when present.
+ * `state`, `tables`, `vertical`, `email`, `carry_setup=1`, `stakes`, and `outreach` (`ao_...`) when present.
  */
 export function buildSelfServeTrialRegisterHref(ctx) {
   const params = new URLSearchParams();
@@ -756,6 +829,24 @@ export function buildSelfServeTrialRegisterHref(ctx) {
     const cleanEmail = normalizeProspectContactEmail(rawEmailSource);
     if (cleanEmail) {
       params.set('email', cleanEmail);
+    }
+
+    const wantsCarrySetup =
+      ctx.carrySetup === true
+      || ctx.carry_setup === true
+      || ctx.carry_setup === '1'
+      || ctx.carry_setup === 1
+      || Boolean(typeof ctx.stakes === 'string' && ctx.stakes.trim());
+    if (wantsCarrySetup) {
+      const storedHandoff = readTabTestedSetupHandoff();
+      const cleanStakes =
+        cleanProspectText(typeof ctx.stakes === 'string' ? ctx.stakes : '', 180)
+        || storedHandoff?.stakes
+        || DEFAULT_JAQK_TESTED_STAKES_SUMMARY;
+      params.set('carry_setup', '1');
+      if (cleanStakes) {
+        params.set('stakes', cleanStakes);
+      }
     }
 
     const rawToken =
@@ -980,6 +1071,20 @@ export function resolveTrialFastTrackPrefill(query = {}, tabCtx = null, cookieSo
     base.tables || readFirstQueryParam(source, ['tableCount', 'tables']),
   );
 
+  const rawCarrySetup = readFirstQueryParam(source, ['carry_setup', 'carrySetup']).toLowerCase();
+  const storedTestedHandoff = readTabTestedSetupHandoff();
+  const carrySetup =
+    rawCarrySetup === '1'
+    || rawCarrySetup === 'true'
+    || rawCarrySetup === 'yes';
+  const rawQueryStakes = cleanProspectText(
+    readFirstQueryParam(source, ['stakes', 'tested_stakes', 'testedStakes']),
+    180,
+  );
+  const stakes =
+    rawQueryStakes
+    || (carrySetup ? (storedTestedHandoff?.stakes || DEFAULT_JAQK_TESTED_STAKES_SUMMARY) : '');
+
   return {
     ...base,
     outreachToken,
@@ -989,13 +1094,16 @@ export function resolveTrialFastTrackPrefill(query = {}, tabCtx = null, cookieSo
     phone,
     tableCountRange,
     blueprintKey,
+    carrySetup,
+    stakes,
     hasContactPrefill: Boolean(email || phone),
     hasBlueprintContext: Boolean(
       VALID_BLUEPRINT_KEYS.has(rawBlueprint)
       || base.hasClubPrefill
       || rawVertical
       || outreachToken
-      || venueId,
+      || venueId
+      || carrySetup,
     ),
   };
 }

@@ -18,6 +18,8 @@
 import {
   PROSPECT_CONTEXT_SESSION_KEY,
   GM_TOUR_SESSION_KEY,
+  TESTED_SETUP_HANDOFF_SESSION_KEY,
+  DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   REGISTER_OUTREACH_TOKEN_RE,
@@ -31,9 +33,22 @@ import {
   readOutreachCookieToken,
   readTabGmTourProgress,
   markTabGmTourStepVisited,
+  readTabTestedSetupHandoff,
+  saveTabTestedSetupHandoff,
   buildSelfServeTrialRegisterHref,
   resolveRegisterProspectPrefill,
 } from './clubJaqkDemoProspect';
+import {
+  CLUB_JAQK_VENUE_ID,
+  assertClubJaqkVenueOnly,
+  getClubJaqkCentralDateKey,
+  formatClubJaqkResetEpochToken,
+  computeCanonicalMemberTimeBalanceMinutes,
+  computeCanonicalMemberCompBalance,
+  readClubJaqkResetMetadata,
+  resetClubJaqkToFactoryDefault as runClubJaqkFactoryWipeAndMemberReset,
+  tidyStaleExcessClubJaqkRecords,
+} from './clubJaqkDailyFactoryReset';
 import { businessDateKey } from './businessDate';
 import { placeMemberTag, resolveMemberCashTag } from './cashMemberTag';
 import { invalidateDeviceRevocationCache } from './deviceCredential';
@@ -66,6 +81,8 @@ export {
 export {
   PROSPECT_CONTEXT_SESSION_KEY,
   GM_TOUR_SESSION_KEY,
+  TESTED_SETUP_HANDOFF_SESSION_KEY,
+  DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
   JAQK_OUTREACH_COOKIE_NAME,
   JAQK_OUTREACH_TOKEN_RE,
   REGISTER_OUTREACH_TOKEN_RE,
@@ -79,8 +96,18 @@ export {
   readOutreachCookieToken,
   readTabGmTourProgress,
   markTabGmTourStepVisited,
+  readTabTestedSetupHandoff,
+  saveTabTestedSetupHandoff,
   buildSelfServeTrialRegisterHref,
   resolveRegisterProspectPrefill,
+  CLUB_JAQK_VENUE_ID,
+  assertClubJaqkVenueOnly,
+  getClubJaqkCentralDateKey,
+  formatClubJaqkResetEpochToken,
+  computeCanonicalMemberTimeBalanceMinutes,
+  computeCanonicalMemberCompBalance,
+  readClubJaqkResetMetadata,
+  tidyStaleExcessClubJaqkRecords,
 };
 
 export const JAQK_VENUE_ID = 1996;
@@ -531,7 +558,7 @@ export const JAQK_CASH_GAME_SPECS = Object.freeze([
   { preferredTable: 3, game_type: 'nlh', stakes: '2/5', min_buyin: 300, max_buyin: 1500, max_players: 9, current_players: 9 },
   { preferredTable: 4, game_type: 'plo', stakes: '1/2/5', min_buyin: 200, max_buyin: 1000, max_players: 9, current_players: 8 },
   { preferredTable: 8, game_type: 'plo', stakes: '2/5/10', min_buyin: 500, max_buyin: 2500, max_players: 8, current_players: 7 },
-  { preferredTable: 12, game_type: 'nlh', stakes: '5/10', min_buyin: 1000, max_buyin: 5000, max_players: 9, current_players: 7 },
+  { preferredTable: 12, game_type: 'nlh', stakes: '5/10', min_buyin: 1000, max_buyin: 5000, max_players: 9, current_players: 8 },
 ]);
 
 export const JAQK_TOURNAMENT_TABLE_NUMBERS = Object.freeze([15, 16, 17, 18, 19]);
@@ -586,8 +613,8 @@ const WAITLIST_SEED_PLAYERS = Object.freeze([
   { name: 'Gabriel Morales', game_type: 'nlh', stakes: '2/5', phone: '+15559001011', signup_method: 'app', status: 'waiting', wait: 12 },
   { name: 'Avery Lindqvist', game_type: 'nlh', stakes: '2/5', phone: '+15559001012', signup_method: 'kiosk', status: 'waiting', wait: 20 },
   { name: 'Damon Pritchard', game_type: 'nlh', stakes: '2/5', phone: '+15559001013', signup_method: 'walk_in', status: 'waiting', wait: 28 },
-  { name: 'celeste_n', displayName: 'Celeste Navarro', game_type: 'plo', stakes: '1/2/5', phone: '+15559001014', signup_method: 'app', status: 'waiting', wait: 14 },
-  { name: 'Roman Gallagher', game_type: 'plo', stakes: '1/2/5', phone: '+15559001015', signup_method: 'kiosk', status: 'waiting', wait: 24 },
+  { name: 'celeste_n', displayName: 'Celeste Navarro', game_type: 'plo', stakes: '2/2', phone: '+15559001014', signup_method: 'app', status: 'waiting', wait: 14 },
+  { name: 'Roman Gallagher', game_type: 'plo', stakes: '2/2', phone: '+15559001015', signup_method: 'kiosk', status: 'waiting', wait: 24 },
   { name: 'Kieran Patel', game_type: 'plo', stakes: '1/2/5', phone: '+15559001016', signup_method: 'staff', status: 'waiting', wait: 35 },
 ]);
 
@@ -1536,6 +1563,15 @@ async function ensureClubJaqkOpenBusinessDay(
 
     const nextDesk = {
       ...baseDesk,
+      last_daily_factory_reset_ct_date:
+        typeof baseDesk.last_daily_factory_reset_ct_date === 'string'
+        && /^\d{4}-\d{2}-\d{2}$/.test(baseDesk.last_daily_factory_reset_ct_date.trim())
+          ? baseDesk.last_daily_factory_reset_ct_date.trim()
+          : todayChicago,
+      jaqk_reset_epoch:
+        Number.isInteger(Number(baseDesk.jaqk_reset_epoch)) && Number(baseDesk.jaqk_reset_epoch) >= 1
+          ? Number(baseDesk.jaqk_reset_epoch)
+          : 1,
       tc_config: nextTc,
       table_change_queue: hasTableChangeQueue
         ? existingTcq
@@ -1578,10 +1614,18 @@ async function ensureClubJaqkOpenBusinessDay(
         : {}),
     };
 
+    const hasDailyResetAnchor = Boolean(
+      typeof baseDesk.last_daily_factory_reset_ct_date === 'string'
+      && /^\d{4}-\d{2}-\d{2}$/.test(baseDesk.last_daily_factory_reset_ct_date.trim())
+      && Number.isInteger(Number(baseDesk.jaqk_reset_epoch))
+      && Number(baseDesk.jaqk_reset_epoch) >= 1,
+    );
+
     if (
       existingSettings
       && existingSettings.room_open === true
       && existingSettings.show_player_names_on_display === true
+      && hasDailyResetAnchor
       && !needsOpenRefresh
       && !hasRevokedDevices
       && hasVaultState
@@ -2644,18 +2688,60 @@ async function ensureDailyCageTransactions(
  */
 export async function runClubJaqk24x7FloorHeartbeat(
   supabaseAdmin,
-  { forceReset = false, now = new Date() } = {},
+  {
+    forceReset = false,
+    fullFactoryReset = false,
+    resetFloor = false,
+    forceRefresh = false,
+    _skipFactoryResetCheck = false,
+    _factoryResetSummary = null,
+    now = new Date(),
+  } = {},
 ) {
   if (!supabaseAdmin) {
     throw new Error('Supabase Admin Client Is Required');
   }
 
-  await purgeSyntheticClubJaqkRecords(supabaseAdmin, JAQK_VENUE_ID);
-
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
   const nowIso = nowDate.toISOString();
-  const todayChicago = formatChicagoDateKey(nowDate);
+  const todayChicago = getClubJaqkCentralDateKey(nowDate);
+  const explicitFactoryReset = Boolean(fullFactoryReset || resetFloor || forceRefresh);
+
+  let factoryResetSummary = _factoryResetSummary;
+  let dailyFactoryResetPerformed = Boolean(_factoryResetSummary);
+  let activeResetMeta = null;
+
+  if (!_skipFactoryResetCheck) {
+    activeResetMeta = await readClubJaqkResetMetadata(supabaseAdmin, {
+      venueId: JAQK_VENUE_ID,
+      now: nowDate,
+    });
+    if (activeResetMeta.needsDailyReset || explicitFactoryReset) {
+      factoryResetSummary = await runClubJaqkFactoryWipeAndMemberReset(supabaseAdmin, {
+        venueId: JAQK_VENUE_ID,
+        now: nowDate,
+        seedMembers: JAQK_SEED_MEMBERS,
+        canonicalWaitlistSeeds: WAITLIST_SEED_PLAYERS,
+        reason: activeResetMeta.needsDailyReset ? 'daily_midnight_ct' : 'manual_reset_floor',
+      });
+      dailyFactoryResetPerformed = true;
+    }
+  }
+
+  const effectiveForceReset = Boolean(forceReset || dailyFactoryResetPerformed || explicitFactoryReset);
+
+  await purgeSyntheticClubJaqkRecords(supabaseAdmin, JAQK_VENUE_ID);
+
+  let midDayTidy = null;
+  if (!dailyFactoryResetPerformed && !effectiveForceReset) {
+    midDayTidy = await tidyStaleExcessClubJaqkRecords(supabaseAdmin, {
+      venueId: JAQK_VENUE_ID,
+      nowMs,
+      canonicalWaitlistSeeds: WAITLIST_SEED_PLAYERS,
+    });
+  }
+
   const dealerBucket = Math.floor(nowMs / 1800000);
   const breathBucket = Math.floor(nowMs / 900000);
 
@@ -2813,25 +2899,29 @@ export async function runClubJaqk24x7FloorHeartbeat(
     const existingOnTable = rawRunningGames.find(
       (g) => String(g.table_id) === String(table.id) && !retainedGameIds.has(g.id),
     );
-    const targetPlayers = forceReset
+    const targetPlayers = effectiveForceReset
       ? spec.current_players
       : computeBreathingPlayerCount(existingOnTable?.current_players || spec.current_players, spec.max_players, breathBucket, idx);
 
     let activeGame = existingOnTable || null;
     if (existingOnTable) {
       retainedGameIds.add(existingOnTable.id);
+      const gameUpdatePayload = {
+        game_type: spec.game_type,
+        stakes: spec.stakes,
+        min_buyin: spec.min_buyin,
+        max_buyin: spec.max_buyin,
+        max_players: spec.max_players,
+        current_players: targetPlayers,
+        dealer_staff_id: dealerStaffId,
+        status: 'running',
+        ...(dailyFactoryResetPerformed
+          ? { started_at: new Date(nowMs - (35 + idx * 18) * 60 * 1000).toISOString() }
+          : {}),
+      };
       const { data: updGame, error: updGameErr } = await supabaseAdmin
         .from('commander_games')
-        .update({
-          game_type: spec.game_type,
-          stakes: spec.stakes,
-          min_buyin: spec.min_buyin,
-          max_buyin: spec.max_buyin,
-          max_players: spec.max_players,
-          current_players: targetPlayers,
-          dealer_staff_id: dealerStaffId,
-          status: 'running',
-        })
+        .update(gameUpdatePayload)
         .eq('id', existingOnTable.id)
         .eq('venue_id', JAQK_VENUE_ID)
         .select()
@@ -2911,7 +3001,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
     nowMs,
     nowIso,
     breathBucket,
-    forceReset,
+    forceReset: effectiveForceReset,
   });
 
   // ── B. Active Waitlist (14-20 Active Waitlist Players 24/7) ───────────────
@@ -2936,7 +3026,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
     return hit?.id || null;
   };
 
-  if (forceReset) {
+  if (effectiveForceReset) {
     // Re-hydrate canonical 16 waitlist rows IN-PLACE so concurrent tabs never see vanished row IDs
     const posByKey = new Map();
     const retainedWlIds = new Set();
@@ -3134,11 +3224,11 @@ export async function runClubJaqk24x7FloorHeartbeat(
     if (t.status === 'registration' || t.status === 'scheduled') {
       const schedMs = Date.parse(t.scheduled_start);
       const isFresh = Number.isFinite(schedMs) && schedMs >= staleRegCutoffMs;
-      if (forceReset && isFresh && t.status === 'registration' && !reusableRegRow) {
+      if (effectiveForceReset && isFresh && t.status === 'registration' && !reusableRegRow) {
         reusableRegRow = t;
         continue;
       }
-      if (forceReset || !isFresh) {
+      if (effectiveForceReset || !isFresh) {
         const { error: staleCancelErr } = await supabaseAdmin
           .from('commander_tournaments')
           .update({ status: 'cancelled', updated_at: nowIso })
@@ -3263,9 +3353,9 @@ export async function runClubJaqk24x7FloorHeartbeat(
         maxSeatsPerTable: 9,
       })
     : null;
-  const needsRolloverSpawn = Boolean(!activeRunning || (!forceReset && liveState && liveState.computedLevel > 15));
+  const needsRolloverSpawn = Boolean(!activeRunning || (!effectiveForceReset && liveState && liveState.computedLevel > 15));
 
-  if (forceReset && activeRunning) {
+  if (effectiveForceReset && activeRunning) {
     const freshStartIso = new Date(nowMs - 36 * 60 * 1000).toISOString();
     const freshLevelStartIso = new Date(nowMs - 6 * 60 * 1000).toISOString();
     const { data: rehydratedRunning, error: rehydrateRunErr } = await supabaseAdmin
@@ -3436,7 +3526,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
       nowMs,
       nowIso,
       seedOffset: 0,
-      forceReset,
+      forceReset: effectiveForceReset,
     });
   }
 
@@ -3450,9 +3540,9 @@ export async function runClubJaqk24x7FloorHeartbeat(
           maxSeatsPerTable: 8,
         })
       : null;
-    const needsSecondarySpawn = Boolean(!secondaryRunning || (!forceReset && secLiveState && secLiveState.computedLevel > 15));
+    const needsSecondarySpawn = Boolean(!secondaryRunning || (!effectiveForceReset && secLiveState && secLiveState.computedLevel > 15));
 
-    if (forceReset && secondaryRunning) {
+    if (effectiveForceReset && secondaryRunning) {
       const secStartIso = new Date(nowMs - 68 * 60 * 1000).toISOString();
       const secLevelStartIso = new Date(nowMs - 8 * 60 * 1000).toISOString();
       const { data: rehydratedSec, error: rehydrateSecErr } = await supabaseAdmin
@@ -3598,7 +3688,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
         nowMs,
         nowIso,
         seedOffset: 7,
-        forceReset,
+        forceReset: effectiveForceReset,
       });
     }
   }
@@ -3610,7 +3700,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
     return Number.isFinite(schedMs) && schedMs >= nowMs + 20 * 60 * 1000 && schedMs <= nowMs + 120 * 60 * 1000;
   }) || null;
 
-  if (!activeRegistering && forceReset && reusableRegRow) {
+  if (!activeRegistering && effectiveForceReset && reusableRegRow) {
     const regStartIso = new Date(nowMs + 55 * 60 * 1000).toISOString();
     const { data: rehydratedReg, error: rehydrateRegErr } = await supabaseAdmin
       .from('commander_tournaments')
@@ -3705,7 +3795,7 @@ export async function runClubJaqk24x7FloorHeartbeat(
       memberPool: regTourneyPool,
       cashierStaffId: cashierStaff?.id || null,
       nowMs,
-      forceReset,
+      forceReset: effectiveForceReset,
     });
   }
 
@@ -3811,11 +3901,22 @@ export async function runClubJaqk24x7FloorHeartbeat(
     cashierStaffId: cashierStaff?.id || null,
   });
 
+  const finalResetEpoch = factoryResetSummary?.resetEpoch ?? activeResetMeta?.resetEpoch ?? 1;
+  const finalResetCtDate =
+    factoryResetSummary?.todayCt ?? activeResetMeta?.lastDailyResetCtDate ?? todayChicago;
+  const finalResetEpochToken = formatClubJaqkResetEpochToken(finalResetCtDate, finalResetEpoch);
+
   return {
     ok: true,
     venueId: JAQK_VENUE_ID,
     venueName: 'Club JAQK',
     heartbeatAt: nowIso,
+    lastDailyResetCtDate: finalResetCtDate,
+    resetEpoch: finalResetEpoch,
+    resetEpochToken: finalResetEpochToken,
+    dailyFactoryResetPerformed,
+    ...(factoryResetSummary ? { factoryResetSummary } : {}),
+    ...(midDayTidy ? { midDayTidy } : {}),
     runningCashGamesCount: runningGames.length,
     seatedCashPlayersCount,
     runningTournamentsCount,
@@ -3859,5 +3960,40 @@ export async function runClubJaqk24x7FloorHeartbeat(
           name: completedToday.name,
         }
       : null,
+  };
+}
+
+export const ensureClubJaqk24x7Floor = runClubJaqk24x7FloorHeartbeat;
+
+/**
+ * Atomic, idempotent Full Factory-Default Reset for Club JAQK (`venue_id = 1996`).
+ * Hard-asserts `Number(venueId) === 1996` before every delete/reset query, wipes all
+ * visitor-created extra rows across all Club Commander modules, resets all 96 canonical
+ * members (`JAQK-00001..00096`) to fresh Day-Start defaults, increments `jaqk_reset_epoch`,
+ * writes `last_daily_factory_reset_ct_date = todayCt`, and re-hydrates the full 24/7 floor.
+ */
+export async function resetClubJaqkToFactoryDefault(
+  supabaseAdmin,
+  { venueId = JAQK_VENUE_ID, now = new Date(), reason = 'explicit_factory_reset' } = {},
+) {
+  const targetVenueId = assertClubJaqkVenueOnly(venueId);
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const wipeSummary = await runClubJaqkFactoryWipeAndMemberReset(supabaseAdmin, {
+    venueId: targetVenueId,
+    now: nowDate,
+    seedMembers: JAQK_SEED_MEMBERS,
+    canonicalWaitlistSeeds: WAITLIST_SEED_PLAYERS,
+    reason,
+  });
+  const floor = await runClubJaqk24x7FloorHeartbeat(supabaseAdmin, {
+    forceReset: true,
+    fullFactoryReset: true,
+    _skipFactoryResetCheck: true,
+    _factoryResetSummary: wipeSummary,
+    now: nowDate,
+  });
+  return {
+    ...floor,
+    factoryResetSummary: wipeSummary,
   };
 }

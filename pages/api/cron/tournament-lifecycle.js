@@ -120,6 +120,9 @@ export default async function handler(req, res) {
         const hb = await runClubJaqk24x7FloorHeartbeat(supabase, { now: new Date(nowMs) });
         jaqkDemoHeartbeat = {
           ok: Boolean(hb?.ok),
+          daily_factory_reset: Boolean(hb?.dailyFactoryResetPerformed),
+          last_daily_reset_ct_date: hb?.lastDailyResetCtDate ?? null,
+          reset_epoch: hb?.resetEpoch ?? 1,
           running_cash_games: hb?.runningCashGamesCount ?? 0,
           seated_cash_players: hb?.seatedCashPlayersCount ?? 0,
           running_tournaments: hb?.runningTournamentsCount ?? 0,

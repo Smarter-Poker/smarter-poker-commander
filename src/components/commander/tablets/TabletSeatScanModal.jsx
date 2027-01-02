@@ -79,6 +79,7 @@ import {
   JAQK_SAMPLE_STAFF_BADGE,
   isClubJaqkDemoBrowserSession,
 } from '../../../lib/commander/clubJaqkDemoSession';
+import { buildSimulatedMemberQrPayload } from '../../../lib/commander/clubJaqkDemoScanSimulator';
 
 export const RAPID_SEAT_STORAGE_KEY = 'commander_tablet_rapid_seat';
 export const RAPID_SEAT_BANNER_MS = 900;
@@ -1755,6 +1756,21 @@ export default function TabletSeatScanModal({
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#BDD0E2]">
                   Sample Instant Scan
                 </p>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  data-testid="jaqk-simulate-tablet-qr-btn"
+                  onClick={() =>
+                    seatByCode(buildSimulatedMemberQrPayload().code, {
+                      scanSource: 'demo_sample',
+                      forcePlayer: true,
+                    })
+                  }
+                  style={{ minHeight: 44 }}
+                  className="w-full px-3 text-xs font-bold flex items-center justify-center gap-2"
+                >
+                  <span>Simulate JAQK-00001 Card Scan</span>
+                </SatinButton>
                 <div className="grid grid-cols-1 gap-1.5">
                   {JAQK_SAMPLE_PLAYER_CARDS.slice(0, 2).map((card, idx) => (
                     <SatinButton

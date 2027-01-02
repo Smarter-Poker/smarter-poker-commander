@@ -33,7 +33,10 @@ import {
   resolveJaqkDemoSurfaceKey,
   saveTabProspectContext,
 } from './clubJaqkDemoProspect';
-import { isClubJaqkDemoBrowserSession } from './clubJaqkDemoSession';
+import {
+  isClubJaqkDemoBrowserSession,
+  syncClubJaqkBrowserResetEpoch,
+} from './clubJaqkDemoSession';
 
 export const JAQK_DEEPLINK_SHORT_KEY = 'jaqk_dl';
 export const JAQK_DEMO_ROLE_SESSION_KEY = 'jaqk_demo_role_v1';
@@ -672,9 +675,14 @@ export async function runJaqkDeepLinkAutoSignIn({
       localStore?.setItem('commander_demo_mode', 'jaqk');
       localStore?.setItem('commander_active_venue_id', '1996');
       const launchedTid = String(data?.floor?.liveTournament?.id || '').trim();
-      if (launchedTid) {
-        sessionStore?.setItem('jaqk_live_tournament_id', launchedTid);
-      }
+      syncClubJaqkBrowserResetEpoch(
+        {
+          resetEpoch: data?.resetEpoch ?? data?.floor?.resetEpochToken ?? data?.floor?.resetEpoch ?? null,
+          lastDailyResetCtDate: data?.lastDailyResetCtDate ?? data?.floor?.lastDailyResetCtDate ?? null,
+          liveTournamentId: launchedTid,
+        },
+        { sessionStore, localStore },
+      );
     } catch {
       /* ignore localStorage restrictions */
     }

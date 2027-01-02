@@ -391,7 +391,12 @@ export default async function handler(req, res) {
     const ticketVerdict = verifyProbeTicket(req.headers?.['x-probe-ticket'], ticketSecret);
     const isInternalScheduler = ticketVerdict.ok || bearerCronMatches(req, cronSecret);
 
-    const forceReset = Boolean(req.body?.forceReset);
+    const fullFactoryReset = Boolean(
+      req.body?.fullFactoryReset
+      || req.body?.resetFloor
+      || req.body?.forceRefresh,
+    );
+    const forceReset = Boolean(req.body?.forceReset || fullFactoryReset);
     const requestCustomMirror = Boolean(req.body?.requestCustomMirror);
     const sendOwnerProposal = req.body?.sendOwnerProposal === true;
     const requestWhisperCallback =
@@ -635,12 +640,18 @@ export default async function handler(req, res) {
 
     const adminSupabase = getSupabase();
     await ensureClubJaqkDemoAccount(adminSupabase);
-    const floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase, { forceReset });
+    const floor = await runClubJaqk24x7FloorHeartbeat(adminSupabase, {
+      forceReset,
+      fullFactoryReset,
+    });
 
     return res.status(200).json({
       ok: true,
       auth: isInternalScheduler ? 'internal-scheduler' : 'demo-session',
       forceReset,
+      fullFactoryReset: Boolean(floor?.dailyFactoryResetPerformed || fullFactoryReset),
+      resetEpoch: floor?.resetEpochToken || floor?.resetEpoch || 1,
+      lastDailyResetCtDate: floor?.lastDailyResetCtDate || null,
       ...(trackedSurface ? { trackedSurface, demoSurfacesExplored } : {}),
       floor,
     });

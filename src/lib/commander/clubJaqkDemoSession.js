@@ -23,6 +23,110 @@ export const JAQK_SAMPLE_STAFF_BADGE = Object.freeze({
 });
 
 export const JAQK_VIRTUAL_PRINT_EVENT = 'jaqk:virtual-print-preview';
+export const JAQK_RESET_EPOCH_STORAGE_KEY = 'jaqk_reset_epoch';
+export const JAQK_LIVE_TOURNAMENT_ID_KEY = 'jaqk_live_tournament_id';
+
+const STALE_TOURNAMENT_DRAFT_KEYS = Object.freeze([
+  'jaqk_draft_tournament_id',
+  'jaqk_yesterday_tournament_id',
+  'commander_tournament_draft',
+  'commander_td_selected_tournament',
+]);
+
+export function formatBrowserResetEpochToken(resetEpoch, lastDailyResetCtDate = null) {
+  if (resetEpoch === null || resetEpoch === undefined || String(resetEpoch).trim() === '') {
+    return '';
+  }
+  const rawStr = String(resetEpoch).trim();
+  if (rawStr.includes(':')) return rawStr;
+  const cleanDate =
+    typeof lastDailyResetCtDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(lastDailyResetCtDate.trim())
+      ? lastDailyResetCtDate.trim()
+      : '';
+  return cleanDate ? `${cleanDate}:${rawStr}` : rawStr;
+}
+
+/**
+ * Synchronizes overnight open browser tabs when Club JAQK (`venue_id = 1996`)
+ * rolls over at `00:00 America/Chicago` or when `"Reset Sample Floor"` increments
+ * `resetEpoch`. Updates `jaqk_live_tournament_id` to the fresh `liveTournamentId`,
+ * clears stale yesterday tournament/draft IDs, and stores the new `jaqk_reset_epoch`.
+ */
+export function syncClubJaqkBrowserResetEpoch(
+  { resetEpoch = null, lastDailyResetCtDate = null, liveTournamentId = '' } = {},
+  {
+    sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
+    localStore = typeof window !== 'undefined' ? window.localStorage : null,
+  } = {},
+) {
+  const nextEpochToken = formatBrowserResetEpochToken(resetEpoch, lastDailyResetCtDate);
+  const cleanTid =
+    liveTournamentId !== null && liveTournamentId !== undefined
+      ? String(liveTournamentId).trim()
+      : '';
+
+  let prevEpoch = '';
+  try {
+    prevEpoch =
+      String(
+        localStore?.getItem?.(JAQK_RESET_EPOCH_STORAGE_KEY)
+          || sessionStore?.getItem?.(JAQK_RESET_EPOCH_STORAGE_KEY)
+          || '',
+      ).trim();
+  } catch {
+    prevEpoch = '';
+  }
+
+  const epochChanged = Boolean(nextEpochToken && prevEpoch && prevEpoch !== nextEpochToken);
+
+  if (epochChanged) {
+    for (const store of [sessionStore, localStore]) {
+      if (!store) continue;
+      try {
+        for (const staleKey of STALE_TOURNAMENT_DRAFT_KEYS) {
+          store.removeItem?.(staleKey);
+        }
+        if (typeof store.length === 'number' && typeof store.key === 'function') {
+          const dynamicDraftKeys = [];
+          for (let i = 0; i < store.length; i += 1) {
+            const k = store.key(i);
+            if (
+              k
+              && (k.startsWith('commander_td_draft:') || k.startsWith('commander_tournament_draft:'))
+            ) {
+              dynamicDraftKeys.push(k);
+            }
+          }
+          for (const k of dynamicDraftKeys) {
+            store.removeItem?.(k);
+          }
+        }
+      } catch {
+        /* ignore restricted storage */
+      }
+    }
+  }
+
+  if (cleanTid) {
+    try { sessionStore?.setItem?.(JAQK_LIVE_TOURNAMENT_ID_KEY, cleanTid); } catch { /* ignore */ }
+    try { localStore?.setItem?.(JAQK_LIVE_TOURNAMENT_ID_KEY, cleanTid); } catch { /* ignore */ }
+  } else if (epochChanged) {
+    try { sessionStore?.removeItem?.(JAQK_LIVE_TOURNAMENT_ID_KEY); } catch { /* ignore */ }
+    try { localStore?.removeItem?.(JAQK_LIVE_TOURNAMENT_ID_KEY); } catch { /* ignore */ }
+  }
+
+  if (nextEpochToken) {
+    try { sessionStore?.setItem?.(JAQK_RESET_EPOCH_STORAGE_KEY, nextEpochToken); } catch { /* ignore */ }
+    try { localStore?.setItem?.(JAQK_RESET_EPOCH_STORAGE_KEY, nextEpochToken); } catch { /* ignore */ }
+  }
+
+  return {
+    changed: epochChanged,
+    previousEpoch: prevEpoch || null,
+    resetEpoch: nextEpochToken || prevEpoch || null,
+    liveTournamentId: cleanTid || null,
+  };
+}
 
 export function dispatchJaqkVirtualPrintPreview({
   kind = 'receipt',

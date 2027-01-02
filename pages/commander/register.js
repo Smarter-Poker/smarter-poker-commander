@@ -49,6 +49,7 @@ import {
   parseRewardRules,
 } from '../../src/lib/commander/venueRewards';
 import {
+  DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
   isClubJaqkDemoBrowserSession,
   readTabProspectContext,
   readOutreachCookieToken,
@@ -202,6 +203,11 @@ function Registration({ router }) {
   const [promoStatus, setPromoStatus] = useState(null); // null | 'checking' | 'valid' | 'invalid'
   const [promoMessage, setPromoMessage] = useState('');
 
+  // Carry-over tested stakes & blind templates handoff (`?carry_setup=1&stakes=...`)
+  const [carrySetupDetected, setCarrySetupDetected] = useState(false);
+  const [preloadTestedTemplates, setPreloadTestedTemplates] = useState(false);
+  const [testedStakesSummary, setTestedStakesSummary] = useState('');
+
   // Step 2: Venue fields
   const [clubInfo, setClubInfo] = useState({
     name: '',
@@ -226,6 +232,11 @@ function Registration({ router }) {
     }
     const prefill = resolveTrialFastTrackPrefill(router.query, readTabProspectContext());
     setOutreachToken(prefill.outreachToken || null);
+    if (prefill.carrySetup) {
+      setCarrySetupDetected(true);
+      setPreloadTestedTemplates(true);
+      setTestedStakesSummary(prefill.stakes || DEFAULT_JAQK_TESTED_STAKES_SUMMARY);
+    }
 
     if (prefill.email) {
       setOwnerEmail((prev) => prev || prefill.email);
@@ -242,9 +253,11 @@ function Registration({ router }) {
     }
 
     if (!prefill.hasClubPrefill && !prefill.hasContactPrefill && !prefill.hasBlueprintContext) return;
-    const defaultGames = prefill.hasBlueprintContext
-      ? (BLUEPRINT_DEFAULT_GAMES[prefill.blueprintKey] || [])
-      : [];
+    const defaultGames = prefill.carrySetup
+      ? ['NLH', 'PLO', 'Tournaments']
+      : prefill.hasBlueprintContext
+        ? (BLUEPRINT_DEFAULT_GAMES[prefill.blueprintKey] || [])
+        : [];
     const formattedClubPhone = prefill.phone ? new AsYouType('US').input(prefill.phone) : '';
     setClubInfo((prev) => ({
       ...prev,
@@ -924,6 +937,15 @@ function Registration({ router }) {
                 },
               }
             : { paidMembershipsEnabled: false },
+          ...(carrySetupDetected
+            ? {
+                testedSetupHandoff: {
+                  carrySetup: true,
+                  preloadTemplates: Boolean(preloadTestedTemplates),
+                  stakesSummary: testedStakesSummary || DEFAULT_JAQK_TESTED_STAKES_SUMMARY,
+                },
+              }
+            : {}),
         }),
         signal: abortController.signal,
       });
@@ -1615,6 +1637,35 @@ function Registration({ router }) {
                   ))}
                 </div>
               </div>
+
+              {!isHomeGameFlow && carrySetupDetected && (
+                <div
+                  data-testid="register-carry-setup-card"
+                  className="rounded-xl border border-[#1054AE]/70 bg-[#040D18]/80 p-4"
+                >
+                  <label
+                    htmlFor="reg-preload-tested-setup"
+                    className="flex items-start gap-3 cursor-pointer"
+                  >
+                    <input
+                      id="reg-preload-tested-setup"
+                      type="checkbox"
+                      checked={preloadTestedTemplates}
+                      onChange={(e) => setPreloadTestedTemplates(e.target.checked)}
+                      data-testid="register-carry-setup-checkbox"
+                      className="mt-1 w-4 h-4 rounded accent-[#0C55C0]"
+                    />
+                    <div className="min-w-0">
+                      <span className="block text-sm font-bold text-[#F2F7FF]">
+                        Pre-Load My Room With Tested Cash Stakes &amp; Tournament Blind Templates
+                      </span>
+                      <span className="block text-xs text-[#BDD0E2] mt-1">
+                        {testedStakesSummary || DEFAULT_JAQK_TESTED_STAKES_SUMMARY}
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              )}
 
               {/* Room Default Appearance Preference (Live Preview) */}
               <div className="pt-2">
