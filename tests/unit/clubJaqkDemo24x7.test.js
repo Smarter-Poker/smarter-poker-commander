@@ -3567,6 +3567,11 @@ describe('11. Phase 18 Zero-Touch Trial Fast-Track, Starter Blueprint Matcher & 
     expect(sandboxBarMod.readSavedCollapsedState('/commander/td/abc')).toBe(true);
 
     expect(read('pages/commander/kiosk.js')).toContain('jaqk-sample-card-picker-kiosk-checkin');
+    expect(read('pages/commander/kiosk.js')).toContain('jaqk-sample-card-picker-kiosk-pick');
+    const tournamentsIndexSrc = read('pages/commander/tournaments/index.js');
+    expect(tournamentsIndexSrc).toContain('data-testid="live-tournament-quick-launch"');
+    expect(tournamentsIndexSrc).toContain('lists.active?.length > 0');
+    expect(tournamentsIndexSrc).not.toContain('lists.in_progress');
     expect(read('src/components/commander/cashier/CashierSecondaryModals.jsx')).toContain('jaqk-sample-card-picker-cashier-search');
     expect(read('src/components/commander/cashier/CashierPlayerLookup.jsx')).toContain('jaqk-sample-card-picker-cashier-lookup');
     expect(read('pages/commander/members.js')).toContain('jaqk-sample-card-picker-members');

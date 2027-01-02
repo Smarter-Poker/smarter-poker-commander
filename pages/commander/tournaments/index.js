@@ -855,20 +855,20 @@ export default function CommanderTournamentsPage() {
           </section>
         )}
 
-        {!loadError && lists.in_progress?.length > 0 && (
+        {!loadError && lists.active?.length > 0 && (
           <div
             data-testid="live-tournament-quick-launch"
             className="mb-3 rounded-xl border border-[#1054AE]/50 bg-[#0A1829] p-3 flex flex-wrap items-center justify-between gap-3"
           >
             <div className="min-w-0">
               <div className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">Live Clock Running Now</div>
-              <div className="text-sm font-extrabold text-[#F2F7FF] truncate">{lists.in_progress[0].name}</div>
+              <div className="text-sm font-extrabold text-[#F2F7FF] truncate">{lists.active[0].name}</div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <SatinButton
                 variant="primary"
                 size="sm"
-                onClick={() => router.push(`/commander/td/${lists.in_progress[0].id}`)}
+                onClick={() => router.push(`/commander/td/${lists.active[0].id}`)}
                 className="min-h-[44px] px-3.5 text-xs font-bold"
               >
                 Live TD Console
@@ -876,7 +876,7 @@ export default function CommanderTournamentsPage() {
               <SatinButton
                 variant="secondary"
                 size="sm"
-                onClick={() => router.push(`/commander/tournaments/${lists.in_progress[0].id}/clock-display`)}
+                onClick={() => router.push(`/commander/tournaments/${lists.active[0].id}/clock-display`)}
                 className="min-h-[44px] px-3.5 text-xs font-bold"
               >
                 Wall Clock TV
