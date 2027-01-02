@@ -71,6 +71,7 @@ export async function checkClubJaqk24x7FloorFreshness(
       { data: serviceMenuItems, error: serviceMenuErr },
       { data: rewardStoreItems, error: rewardStoreErr },
       { data: hardwareTelemetry, error: hardwareErr },
+      { data: ctrFilings, error: ctrErr },
     ] = await Promise.all([
       supabaseAdmin
         .from('commander_venue_settings')
@@ -146,6 +147,11 @@ export async function checkClubJaqk24x7FloorFreshness(
         .select('id')
         .eq('venue_id', JAQK_VENUE_ID)
         .limit(12),
+      supabaseAdmin
+        .from('commander_ctr_filings')
+        .select('id')
+        .eq('venue_id', JAQK_VENUE_ID)
+        .limit(2),
     ]);
 
     if (settingsErr) console.warn('[clubJaqkFastCheck] settings read warning:', settingsErr.message || settingsErr);
@@ -160,6 +166,7 @@ export async function checkClubJaqk24x7FloorFreshness(
     if (serviceMenuErr) console.warn('[clubJaqkFastCheck] service menu read warning:', serviceMenuErr.message || serviceMenuErr);
     if (rewardStoreErr) console.warn('[clubJaqkFastCheck] reward store read warning:', rewardStoreErr.message || rewardStoreErr);
     if (hardwareErr) console.warn('[clubJaqkFastCheck] hardware telemetry read warning:', hardwareErr.message || hardwareErr);
+    if (ctrErr) console.warn('[clubJaqkFastCheck] ctr filings read warning:', ctrErr.message || ctrErr);
 
     if (!venueSettings || venueSettings.room_open !== true || venueSettings.show_player_names_on_display !== true) {
       return { fresh: false, reason: 'room_closed_or_privacy_masked' };
@@ -218,7 +225,8 @@ export async function checkClubJaqk24x7FloorFreshness(
     const menuCount = Array.isArray(serviceMenuItems) ? serviceMenuItems.length : 0;
     const rewardCount = Array.isArray(rewardStoreItems) ? rewardStoreItems.length : 0;
     const hwCount = Array.isArray(hardwareTelemetry) ? hardwareTelemetry.length : 0;
-    if (menuCount === 0 || rewardCount === 0 || hwCount < 8) {
+    const ctrCount = Array.isArray(ctrFilings) ? ctrFilings.length : 0;
+    if (menuCount === 0 || rewardCount === 0 || hwCount < 8 || ctrCount === 0) {
       return { fresh: false, reason: 'enterprise_modules_need_seed' };
     }
 

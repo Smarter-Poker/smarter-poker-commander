@@ -316,7 +316,7 @@ export function capturePendingJaqkDeepLink(
   }
 }
 
-export function consumePendingJaqkDeepLink(
+export function peekPendingJaqkDeepLink(
   sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
   nowMs = Date.now(),
 ) {
@@ -324,7 +324,6 @@ export function consumePendingJaqkDeepLink(
   let raw = null;
   try {
     raw = sessionStore.getItem(JAQK_DEEPLINK_SHORT_KEY);
-    sessionStore.removeItem(JAQK_DEEPLINK_SHORT_KEY);
   } catch {
     return null;
   }
@@ -333,13 +332,36 @@ export function consumePendingJaqkDeepLink(
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && typeof parsed.u === 'string') {
       const age = nowMs - Number(parsed.t || 0);
-      if (!Number.isFinite(age) || age < -5000 || age > JAQK_DEEPLINK_TTL_MS) return null;
+      if (!Number.isFinite(age) || age < -5000 || age > JAQK_DEEPLINK_TTL_MS) {
+        clearPendingJaqkDeepLink(sessionStore);
+        return null;
+      }
       return hasExplicitJaqkDemoParam(parsed.u) ? parsed.u : null;
     }
   } catch {
     if (hasExplicitJaqkDemoParam(raw)) return raw;
   }
   return null;
+}
+
+export function clearPendingJaqkDeepLink(
+  sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
+) {
+  if (!sessionStore || typeof sessionStore.removeItem !== 'function') return;
+  try {
+    sessionStore.removeItem(JAQK_DEEPLINK_SHORT_KEY);
+  } catch {
+    /* ignore sessionStorage restriction */
+  }
+}
+
+export function consumePendingJaqkDeepLink(
+  sessionStore = typeof window !== 'undefined' ? window.sessionStorage : null,
+  nowMs = Date.now(),
+) {
+  const found = peekPendingJaqkDeepLink(sessionStore, nowMs);
+  clearPendingJaqkDeepLink(sessionStore);
+  return found;
 }
 
 function readRoleParamFromSource(source) {
@@ -360,9 +382,8 @@ function readRoleParamFromSource(source) {
   return '';
 }
 
-function readExplicitNextFromSource(source) {
+function readParamKeysFromSource(source, keys) {
   if (!source) return '';
-  const keys = ['next', 'surface', 'redirect', 'returnTo'];
   if (typeof source === 'string') {
     const qs = extractQueryString(source);
     if (!qs) return '';
@@ -384,6 +405,14 @@ function readExplicitNextFromSource(source) {
     }
   }
   return '';
+}
+
+function readExplicitDemoTargetFromSource(source) {
+  return readParamKeysFromSource(source, ['next', 'surface']);
+}
+
+function readExplicitAuthRedirectFromSource(source) {
+  return readParamKeysFromSource(source, ['redirect', 'returnTo']);
 }
 
 export function hydrateJaqkDeepLinkContextFromSources(
@@ -476,6 +505,10 @@ export function buildCommanderOriginDemoRedirectUrl(locationLike, safeNext, sour
 
 let _inFlightDeepLinkPromise = null;
 
+export function isJaqkDeepLinkInFlight() {
+  return Boolean(_inFlightDeepLinkPromise);
+}
+
 export async function runJaqkDeepLinkAutoSignIn({
   routerQuery = null,
   currentUrl = null,
@@ -498,7 +531,11 @@ export async function runJaqkDeepLinkAutoSignIn({
           ? `${win.location.pathname || ''}${win.location.search || ''}${win.location.hash || ''}`
           : '';
 
-    const pendingDeepLink = consumePendingJaqkDeepLink(sessionStore);
+    // Peek without removing `jaqk_dl` so concurrent SPA redirects (e.g. a protected
+    // staff route bouncing to `/commander/login` while `/api/commander/demo/jaqk-launch`
+    // is still in flight) still detect `jaqk_dl` and join `_inFlightDeepLinkPromise`
+    // instead of falling through to `autoBridgeThroughHub()`.
+    const pendingDeepLink = peekPendingJaqkDeepLink(sessionStore);
     let storedReturnUrl = '';
     try {
       storedReturnUrl = sessionStore?.getItem('commander_return_url') || '';
@@ -524,14 +561,19 @@ export async function runJaqkDeepLinkAutoSignIn({
     const onAuthEntry =
       activePathname === '/commander/login' || activePathname === '/commander/demo';
 
-    const explicitNextParam =
-      readExplicitNextFromSource(routerQuery)
-      || readExplicitNextFromSource(activeUrl)
-      || readExplicitNextFromSource(pendingDeepLink);
+    const explicitDemoTarget =
+      readExplicitDemoTargetFromSource(routerQuery)
+      || readExplicitDemoTargetFromSource(activeUrl)
+      || readExplicitDemoTargetFromSource(pendingDeepLink);
+
+    const explicitAuthRedirect =
+      readExplicitAuthRedirectFromSource(routerQuery)
+      || readExplicitAuthRedirectFromSource(activeUrl)
+      || readExplicitAuthRedirectFromSource(pendingDeepLink);
 
     const rawCandidateTarget = onAuthEntry
-      ? (explicitNextParam || pendingDeepLink || storedReturnUrl || '/commander/dashboard')
-      : (explicitNextParam || activeUrl || pendingDeepLink || '/commander/dashboard');
+      ? (explicitDemoTarget || pendingDeepLink || explicitAuthRedirect || storedReturnUrl || '/commander/dashboard')
+      : (explicitDemoTarget || activeUrl || pendingDeepLink || explicitAuthRedirect || '/commander/dashboard');
 
     const safeNext = sanitizeJaqkNextPath(rawCandidateTarget, '/commander/dashboard');
 
@@ -553,12 +595,14 @@ export async function runJaqkDeepLinkAutoSignIn({
       ? buildCommanderOriginDemoRedirectUrl(win.location, safeNext, sources)
       : null;
     if (offPlayerSiteUrl) {
+      clearPendingJaqkDeepLink(sessionStore);
       navigate(offPlayerSiteUrl);
       return { triggered: true, redirectedOffPlayerSite: true, redirectTo: offPlayerSiteUrl };
     }
 
     // Already signed into a healthy Club JAQK 24/7 demo session: clean URL & sync context in place
     if (isClubJaqkDemoBrowserSession(localStore) && isStaffSessionHealthy()) {
+      clearPendingJaqkDeepLink(sessionStore);
       try {
         releaseDemoKioskAndDeviceLocks(localStore, sessionStore);
         if (explicitOnReturn) {
@@ -599,6 +643,7 @@ export async function runJaqkDeepLinkAutoSignIn({
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok || !data?.ok || !data?.access_token || !data?.user) {
+      clearPendingJaqkDeepLink(sessionStore);
       return {
         triggered: true,
         signedIn: false,
@@ -666,6 +711,7 @@ export async function runJaqkDeepLinkAutoSignIn({
       /* ignore sessionStorage restrictions */
     }
 
+    clearPendingJaqkDeepLink(sessionStore);
     const completed = await completeLoginFn(data.user, data.access_token, {
       preferredVenueId: 1996,
       remember: true,
